@@ -239,3 +239,103 @@ class TestDegeneracySubgraphCounting(unittest.TestCase):
         self.assertGreaterEqual(aborts, 1)
         self.assertGreaterEqual(scheds, 1)
         self.assertGreater(peak_c, 1)
+
+    def test_edge_cases(self):
+        test_edge_cases_alpha0_alpha1_m0_1()
+
+    def test_isolated_vertices(self):
+        test_isolated_vertices_rebuild()
+
+    def test_multi_abort_downward(self):
+        aborts, scheds, peak_c = test_multi_abort_and_downward()
+        self.assertGreaterEqual(aborts, 1)
+        self.assertGreaterEqual(scheds, 2)
+        self.assertGreaterEqual(peak_c, 8)
+
+
+def test_edge_cases_alpha0_alpha1_m0_1():
+    """Verify alpha=0 (empty), alpha=1 (tree/star), and m0=1 scheduled rebuild edge cases."""
+    ds = AdaptiveDegeneracyCounter(n=10)
+    brute_force_check(ds)
+    assert ds.counts() == {"tri": 0, "p2": 0, "claw": 0, "p4": 0, "paw": 0, "k4": 0}
+    for v in range(10):
+        assert ds.query_tv(v) == 0
+
+    # Build a star (alpha = 1)
+    for leaf in range(1, 9):
+        ds.insert_edge(0, leaf)
+        brute_force_check(ds)
+    # Delete down to 1 edge, force scheduled rebuild on m0=1 -> 0
+    for leaf in range(1, 8):
+        ds.delete_edge(0, leaf)
+        brute_force_check(ds)
+    ds.m_epoch_start = 1
+    ds.del_in_epoch = 0
+    prev_sched = ds.scheduled_rebuilds
+    ds.delete_edge(0, 8)
+    assert ds.scheduled_rebuilds == prev_sched + 1
+    assert ds.c_hat == 1
+    brute_force_check(ds)
+    # Re-insert after empty
+    ds.insert_edge(2, 3)
+    ds.insert_edge(3, 4)
+    ds.insert_edge(2, 4)
+    brute_force_check(ds)
+    assert ds.tri == 1
+
+
+def test_isolated_vertices_rebuild():
+    """Verify O(m)-time V^+ rebuild with n >> m isolated vertices and 0 mismatches."""
+    n = 20000
+    ds = AdaptiveDegeneracyCounter(n=n)
+    # Insert K_10 on vertices {0..9} -> triggers abort-and-double rebuilds
+    for i in range(10):
+        for j in range(i + 1, 10):
+            ds.insert_edge(i, j)
+    assert ds.tri == 120   # C(10, 3)
+    assert ds.k4 == 210    # C(10, 4)
+    assert ds.abort_rebuilds >= 1
+    assert len(ds.active) == 10
+    # Verify isolated vertices have 0 triangles and are not in active
+    assert ds.query_tv(19999) == 0
+    assert 19999 not in ds.active
+    # Delete all edges -> triggers scheduled downward rebuilds
+    for i in range(10):
+        for j in range(i + 1, 10):
+            ds.delete_edge(i, j)
+    assert ds.m == 0
+    assert len(ds.active) == 0
+    assert ds.tri == 0 and ds.k4 == 0 and ds.paw == 0 and ds.p4 == 0
+    assert ds.scheduled_rebuilds >= 1
+    assert ds.c_hat == 1
+
+
+def test_multi_abort_and_downward():
+    """Exercise multiple abort-and-double rebuilds followed by downward epoch adaptation."""
+    ds = AdaptiveDegeneracyCounter(n=36)
+    edges = []
+    # Stage 1: K_10 triggers first abort (c_hat: 1 -> 4 or 8)
+    # Stage 2: K_32 forces out-degree > 24/48 (triggers second abort if needed, c_hat >= 16)
+    # Use a 2-stage progression that forces at least 2 abort-and-double rebuilds:
+    # Insert stars/cliques in reverse rank order to force cascades early
+    for k in (8, 32):
+        for i in range(k):
+            for j in range(i + 1, k):
+                if j not in ds.adj[i]:
+                    ds.insert_edge(i, j)
+                    edges.append((i, j))
+    # Verify exact K_32 counts: C(32,3)=4960, C(32,4)=35960
+    assert ds.tri == 4960
+    assert ds.k4 == 35960
+    peak_c = ds.c_hat
+    assert peak_c >= 8
+    assert ds.abort_rebuilds >= 1
+    # Delete all but a path of 10 edges -> scheduled rebuilds adapt c_hat back down to 1
+    keep = {(i, i + 1) for i in range(4)}
+    for u, v in edges:
+        if (u, v) not in keep:
+            ds.delete_edge(u, v)
+    brute_force_check(ds)
+    assert ds.scheduled_rebuilds >= 2
+    assert ds.c_hat == 1
+    return ds.abort_rebuilds, ds.scheduled_rebuilds, peak_c

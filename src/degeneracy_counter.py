@@ -33,14 +33,14 @@ def triple_key(u: int, v: int, w: int) -> Tuple[int, int, int]:
     return (u, v, w)
 
 
-def matula_beck_peeling(adj: List[Set[int]]) -> Tuple[int, List[int]]:
+def matula_beck_peeling(adj: List[Set[int]], active_vertices: Optional[Set[int]] = None) -> Tuple[int, List[int]]:
     """
     Exact linear-time O(m) degeneracy peeling (Matula & Beck, 1983) over non-isolated
     vertices. Returns (degeneracy, order) where order lists all non-isolated vertices
     in peeling order (earlier vertices precede later vertices in prec). Every vertex v
     has at most degeneracy neighbors appearing after v in order.
     """
-    active = [v for v, nbrs in enumerate(adj) if nbrs]
+    active = list(active_vertices) if active_vertices is not None else [v for v, nbrs in enumerate(adj) if nbrs]
     if not active:
         return 0, []
 
@@ -103,6 +103,7 @@ class DegeneracyCounter:
         self.fwd: List[Set[int]] = [set() for _ in range(n)]
         self.deg: List[int] = [0] * n
         self.m = 0
+        self.active: Set[int] = set()
 
         # Five sparse zero-pruned tables
         self.D: Dict[Tuple[int, int], int] = {}
@@ -263,6 +264,11 @@ class DegeneracyCounter:
     def _insert_fixed_order(self, u: int, v: int) -> Optional[int]:
         if v in self.adj[u] or u == v:
             return None
+        for w in (u, v):
+            if self.deg[w] == 0:
+                self.active.add(w)
+                self.rank[w] = self.next_rank
+                self.next_rank += 1
         x, y = (u, v) if self.prec(u, v) else (v, u)
 
         d_tri, d_p2, d_claw, d_p4, d_paw, d_k4 = self._delta_counts_for_absent_edge(x, y)
@@ -333,6 +339,10 @@ class DegeneracyCounter:
 
         self.deg[x] -= 1
         self.deg[y] -= 1
+        if self.deg[x] == 0:
+            self.active.discard(x)
+        if self.deg[y] == 0:
+            self.active.discard(y)
 
         self._update_roles_edge(x, y, -1)
         self._update_D3_edge(x, y, -1)
@@ -466,7 +476,7 @@ class AdaptiveDegeneracyCounter(DegeneracyCounter):
         return 1 << (x - 1).bit_length()
 
     def _rebuild_from_adj(self, abort_double: bool) -> None:
-        alpha_cur, order = matula_beck_peeling(self.adj)
+        alpha_cur, order = matula_beck_peeling(self.adj, active_vertices=self.active)
         p2_alpha = self._next_power_of_two(alpha_cur)
 
         if abort_double:
@@ -482,31 +492,29 @@ class AdaptiveDegeneracyCounter(DegeneracyCounter):
         self.ins_in_phase = 0
         self.flips_in_phase = 0
 
-        in_order = set(order)
+        # Relabel ONLY non-isolated vertices V^+ in O(|V^+|) = O(m) time.
+        # Isolated vertices already have deg=0, empty fwd, and T=H=M=0, and
+        # receive fresh ranks lazily if they later gain an incident edge.
         r = 0
         for v in order:
             self.rank[v] = r
             r += 1
-        for v in range(self.n):
-            if v not in in_order:
-                self.rank[v] = r
-                r += 1
         self.next_rank = r
 
         rank = self.rank
         adj = self.adj
-        for v in range(self.n):
+        for v in order:
             self.deg[v] = len(adj[v])
             rv = rank[v]
             self.fwd[v] = {u for u in adj[v] if rv < rank[u]}
+            self.T[v] = 0
+            self.H[v] = 0
+            self.M[v] = 0
 
         self.D.clear()
         self.Dw.clear()
         self.G.clear()
         self.D3.clear()
-        self.T = [0] * self.n
-        self.H = [0] * self.n
-        self.M = [0] * self.n
 
         deg = self.deg
         for w in order:
@@ -527,7 +535,7 @@ class AdaptiveDegeneracyCounter(DegeneracyCounter):
 
         tri = 0
         k4 = 0
-        tv = [0] * self.n
+        tv: Dict[int, int] = {v: 0 for v in order}
         for a in order:
             fw_a = list(self.fwd[a])
             k = len(fw_a)
@@ -591,6 +599,6 @@ class AdaptiveDegeneracyCounter(DegeneracyCounter):
         if not removed:
             return False
         self.del_in_epoch += 1
-        if self.m_epoch_start >= 2 and self.del_in_epoch >= self.m_epoch_start // 2:
+        if (self.m_epoch_start >= 2 and self.del_in_epoch >= self.m_epoch_start // 2) or (self.m_epoch_start == 1 and self.del_in_epoch >= 1):
             self._rebuild_from_adj(abort_double=False)
         return True

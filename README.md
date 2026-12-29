@@ -7,16 +7,16 @@ Reference implementation, brute-force verification suite, and reproducible SNAP 
 
 ## Summary
 
-This repository implements dynamic graph data structures that maintain exact (non-induced) counts of six connected small subgraphs—the **triangle ($K_3$)**, **$2$-path ($P_3$)**, **claw ($K_{1,3}$)**, **$4$-path ($P_4$)**, **paw**, and **$4$-clique ($K_4$)**—together with on-demand **per-vertex triangle counts $t_v$**, parameterized by the graph **degeneracy $\alpha$** rather than the coarser $h$-index.
+This repository implements dynamic graph data structures that maintain exact (non-induced) counts of six connected small subgraphs—the **triangle ($K_3$)**, **$2$-path ($P_2$)**, **claw ($K_{1,3}$)**, **$4$-path ($P_4$)**, **paw**, and **$4$-clique ($K_4$)**—together with on-demand **per-vertex triangle counts $t_v$**, parameterized by the graph **degeneracy $\alpha$** rather than the coarser $h$-index.
 
-Both theoretical variants from the paper are provided:
+Both theoretical variants from the paper are provided (writing $\bar{\alpha}_{\max} = \max(1, \alpha_{\max})$):
 
 | Variant | Model | Insert (expected amortized) | Delete (expected amortized) | Space | Query |
 |---|---|---|---|---|---|
-| `DegeneracyCounter` | Promise on $\alpha$ (Theorem 1) | $O(\alpha^2 + \frac{\log n}{\alpha})$ | $O(\alpha^2 \log n + \frac{\log^2 n}{\alpha})$ | $O(m\alpha^2)$ | $O(1)$ global; $O(\alpha^2)$ for $t_v$ |
-| `AdaptiveDegeneracyCounter` | No promise on $\alpha$ (Theorem 2) | $O(\alpha_{\max}^2 \log n + \log^2 n)$ | $O(\alpha_{\max}^2)$ | $O(m\hat{c}^2)$ | $O(1)$ global; $O(\hat{c}^2)$ for $t_v$ |
+| `DegeneracyCounter` | Promise $c \ge a$ (Theorem 1.1) | $O(c^2 \log n + \log^2 n)$ | $O(c^2)$ (0 flips) | $O(n + m c^2)$ | $O(1)$ global; $O(c^2)$ exp. for $t_v$ |
+| `AdaptiveDegeneracyCounter` | No promise (Theorem 1.2) | $O(\bar{\alpha}_{\max}^2 \log n + \log^2 n)$ | $O(\bar{\alpha}_{\max}^2)$ | $O(n + m \hat{c}^2)$ | $O(1)$ global; $O(\hat{c}^2)$ exp. for $t_v$ |
 
-Restricted to the three-vertex induced census, the claw, and the $4$-path, the $\alpha^2$ factors drop to $\alpha$ (and space drops to $O(m\alpha)$). In the adaptive variant, scheduled Matula–Beck $O(m)$ epoch rebuilds every $\lfloor m_0 / 2 \rfloor$ deletions also adapt $\hat{c}$ downward when the graph becomes sparse.
+Restricted to the three-vertex induced census, the claw, and the $4$-path, all $c^2$ and $\bar{\alpha}_{\max}^2$ factors drop to $c$ and $\bar{\alpha}_{\max}$ (and space drops to $O(n + mc)$ / $O(n + m\hat{c})$). In the adaptive variant, scheduled Matula–Beck $O(m)$ epoch rebuilds over non-isolated vertices $V^+$ every $\lfloor m_0 / 2 \rfloor$ deletions adapt $\hat{c}$ downward when the graph becomes sparse.
 
 ## Repository Layout
 
@@ -29,7 +29,7 @@ Restricted to the three-vertex induced census, the claw, and the $4$-path, the $
 │   ├── __init__.py
 │   └── degeneracy_counter.py    # DegeneracyCounter, AdaptiveDegeneracyCounter, Matula-Beck peeling
 ├── tests/
-│   └── test_verify.py           # Brute-force verifier for all 6 counts, 5 tables, t_v, and cascades
+│   └── test_verify.py           # Brute-force verifier for all 6 counts, 5 tables, t_v, cascades, edge cases
 ├── examples/
 │   └── minimal_example.py       # Self-contained minimal working example
 └── experiments/
@@ -79,28 +79,21 @@ Per-vertex triangles t_v: [1, 1, 2, 2, 0]
 
 ## Running the Brute-Force Verifier
 
-The verifier checks every global count (`tri`, `p2`, `claw`, `p4`, `paw`, `k4`), every sparse table (`D`, `Dw`, `G`, `D3`, `T`), every per-vertex triangle count `t_v`, and the mid-cascade out-degree invariant against independent brute-force recomputation:
+The verifier checks every global count (`tri`, `p2`, `claw`, `p4`, `paw`, `k4`), every sparse table (`D`, `Dw`, `G`, `D3`, `T`), every per-vertex triangle count `t_v`, the mid-cascade out-degree invariant, abort-and-double + downward-adaptation rebuilds, isolated-vertex $V^+$ rebuilds, and $\alpha \in \{0, 1\}$ / $m_0 = 1$ edge cases against independent brute-force recomputation:
 
 ```bash
-make test     # runs unittest discovery
+make test     # runs unittest discovery (5 test suites)
 make verify   # prints detailed operation, flip, and rebuild counts
 ```
 
 ## Reproducing the SNAP Experiments
 
-`experiments/bench_snap.py` downloads five real-world graphs directly from the [Stanford Network Analysis Project (SNAP)](https://snap.stanford.edu/data/) into `experiments/data/` (`p2p-Gnutella08`, `as20000102`, `oregon1_010331`, `ca-GrQc`, and `ca-HepTh`), builds `AdaptiveDegeneracyCounter` from an empty graph in random edge order, and benchmarks steady-state edge deletions and re-insertions:
+`experiments/bench_snap.py` downloads six real-world graphs directly from the [Stanford Network Analysis Project (SNAP)](https://snap.stanford.edu/data/) into `experiments/data/` (`p2p-Gnutella08`, `as20000102`, `oregon1_010331`, `ca-GrQc`, `ca-HepTh`, and `ca-CondMat`), builds `AdaptiveDegeneracyCounter` from an empty graph using a deterministic random edge permutation (`--seed 42`), benchmarks $2{,}000$ steady-state edge deletions and re-insertions, and then deletes $75\%$ of edges to exercise scheduled downward-adaptation rebuilds:
 
 ```bash
 make bench
-```
-
-To download the datasets manually:
-
-```bash
-mkdir -p experiments/data
-for g in p2p-Gnutella08 as20000102 oregon1_010331 ca-GrQc ca-HepTh; do
-  curl -LO --output-dir experiments/data "https://snap.stanford.edu/data/${g}.txt.gz"
-done
+# or with custom seed / steady-state ops:
+python3 experiments/bench_snap.py --seed 42 --dyn-ops 2000
 ```
 
 ## Citation
@@ -110,8 +103,7 @@ done
   author       = {Sarwan Ali},
   title        = {Dynamic Subgraph Counting Parameterized by Degeneracy},
   year         = {2026},
-  howpublished = {Manuscript},
-  note         = {S. Ali et al., manuscript}
+  howpublished = {Manuscript}
 }
 ```
 
