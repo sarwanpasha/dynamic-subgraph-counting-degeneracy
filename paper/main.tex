@@ -1,0 +1,858 @@
+% SIAM Journal on Computing (SICOMP) manuscript using official siamart220329 macros.
+% For a line-numbered referee submission PDF, replace [onefignum,onetabnum] with [review,onefignum,onetabnum].
+\documentclass[onefignum,onetabnum]{siamart220329}
+
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\pgfplotsset{
+  every axis/.append style={
+    font=\small,
+    label style={font=\small},
+    tick label style={font=\small},
+    legend style={font=\small, draw=none, fill=none},
+    line width=0.8pt,
+    tick style={line width=0.8pt}
+  }
+}
+
+% Compatibility guard for cleveref + ntheorem under TeX Live 2025
+\makeatletter
+\def\cref@override@label@type#1\@nil#2{[#2][][]}
+\makeatother
+
+\newsiamremark{remark}{Remark}
+
+\setlength{\emergencystretch}{2em}
+
+\newcommand{\fw}{\mathrm{fwd}}
+\newcommand{\bw}{\mathrm{back}}
+\newcommand{\cod}{\mathrm{cd}}
+\newcommand{\Dtab}{\mathsf{D}}
+\newcommand{\Dd}{\mathsf{D}_{\mathrm{w}}}
+\newcommand{\Dthree}{\mathsf{D}_3}
+\newcommand{\Gthree}{\mathsf{G}}
+\newcommand{\Ttab}{\mathsf{T}}
+\newcommand{\Htab}{\mathsf{H}}
+\newcommand{\Mtab}{\mathsf{M}}
+\newcommand{\Ltab}{\mathsf{L}}
+
+\headers{Dynamic Subgraph Counting Parameterized by Degeneracy}{Sarwan Ali}
+
+\title{Dynamic Subgraph Counting Parameterized by Degeneracy\thanks{Submitted to the editors DATE.
+\funding{[Author to complete: list funding or grant acknowledgments, or remove if none.]}}}
+
+\author{Sarwan Ali\thanks{Department of Neurology, Columbia University, New York, NY (\email{sa4559@cumc.columbia.edu}).}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Eppstein and Spiro maintain the three-vertex induced subgraph census of a dynamic graph in $O(h)$ expected amortized time per edge update, where $h$ is the $h$-index of the degree sequence, and Eppstein, Goodrich, Strash, and Trott extend this framework to all four-vertex counts in $O(h^2)$ expected amortized time. Both papers ask whether the $h$-index can be replaced by the graph degeneracy $\alpha$, which always satisfies $\alpha \le h$ and can be smaller than $h$ by an unbounded factor.
+
+We answer this question in the affirmative for six connected patterns---the triangle, the $2$-path, the claw $K_{1,3}$, the $4$-path $P_4$, the paw, and the $4$-clique $K_4$---together with on-demand per-vertex triangle counts $t_v$, both with and without an advance arboricity promise, and we establish matching conditional lower bounds parameterized by $\alpha$. First, in the bounded-arboricity promise model of Brodal and Fagerberg, we give a randomized data structure using $O(m\alpha^2)$ space that answers every global count query in $O(1)$ worst-case time and every per-vertex triangle query in $O(\alpha^2)$ worst-case time, while supporting edge insertions in $O(\alpha^2 + (\log n)/\alpha)$ expected amortized time and edge deletions in $O(\alpha^2 \log n + (\log^2 n)/\alpha)$ expected amortized time (dropping to $O(\alpha + (\log n)/\alpha)$ and $O(\alpha \log n + (\log^2 n)/\alpha)$ in $O(m\alpha)$ space for the three-vertex census, the claw, and $P_4$). Second, we remove the arboricity promise completely: combining a self-contained shortest-augmenting-path reference orientation with an explicit flip-budget abort-and-double rule and scheduled linear-time Matula--Beck epoch rebuilds, we achieve $O(\alpha_{\max}^2 \log n + \log^2 n)$ expected amortized insertion time and $O(\alpha_{\max}^2)$ expected amortized deletion time from an empty graph (with epoch-local downward adaptation after $\lfloor m_0/2\rfloor$ deletions), while preserving bounded intermediate out-degrees throughout every reorientation cascade. Replacing hash tables by balanced binary search trees yields deterministic amortized bounds at an extra $O(\log n)$ factor.
+
+Third, we prove that these bounds are near-optimal across the polynomial degeneracy spectrum. Under the Online Matrix-Vector Multiplication (OMv) conjecture, for every constant $\gamma \in (0,1]$ and $\varepsilon > 0$, maintaining any of $\tau$, $t_v$, $\#P_4$, $\#\mathrm{paw}$, $\#K_4$, $\#C_4$, or $\#\mathrm{diamond}$ on $n$-vertex graphs of degeneracy $\alpha = \Theta(n^\gamma)$ requires $\alpha^{1-o(1)}$ amortized update time (matching our bounds for triangles and $P_4$ up to subpolynomial and polylogarithmic factors). Under the Combinatorial $4$-Clique Hypothesis, maintaining $\#K_4$ (even insertion-only) requires $\alpha^{2-o(1)}$ amortized update time for every $\gamma \in (1/4, 1]$ (matching our $K_4$ bound). Finally, we characterize the acyclic-orientation bottleneck that separates $C_4$ and the diamond from the six tractable patterns, and summarize empirical validation on real-world SNAP networks alongside exhaustive brute-force verification.
+\end{abstract}
+
+\begin{keywords}
+dynamic graph algorithms, subgraph counting, degeneracy, arboricity, acyclic orientations, fine-grained complexity, OMv conjecture
+\end{keywords}
+
+\begin{MSCcodes}
+68W05, 68W40, 68P05, 68Q25, 05C85
+\end{MSCcodes}
+
+\section{Introduction}
+\label{sec:intro}
+
+Maintaining the counts of small subgraphs in a graph undergoing edge insertions and deletions is a central problem in dynamic graph algorithms, with applications ranging from clustering coefficients and graphlet degree distributions to motif analysis~\cite{milo2002network,ahmed2015efficient,pinar2017escape,ortmann2017efficient}. For general $m$-edge graphs, conditional lower bounds severely limit what is possible: Hanauer, Henzinger, and Hua~\cite{hanauer2022fully} maintain four-vertex subgraph counts in $O(m^{1/2})$ to $O(m)$ amortized time depending on the pattern, and prove that under the Online Matrix-Vector Multiplication (OMv) conjecture~\cite{henzinger2015unifying}, for every constant $\delta > 0$, no dynamic algorithm can detect paws, diamonds, or $4$-cycles or count $4$-paths in $O(m^{1/2-\delta})$ amortized update time (a barrier of $m^{1/2-o(1)}$), while under the Combinatorial $4$-Clique Hypothesis~\cite{abboud2015if,lincoln2018tight} no combinatorial algorithm can maintain $K_4$ or induced four-vertex counts in $O(m^{1-\gamma})$ amortized time for any constant $\gamma > 0$ (a barrier of $m^{1-o(1)}$).
+
+In sparse graphs, the standard static parameter for subgraph counting is the \emph{degeneracy} $\alpha$ (the largest minimum degree over all subgraphs), which is within a factor of two of the arboricity $a$~\cite{nashwilliams1964decomposition,matula1983smallest}. Chiba and Nishizeki~\cite{chiba1985arboricity} showed that orienting every edge toward the endpoint removed later in a degeneracy peeling yields an acyclic orientation of out-degree at most $\alpha$, enabling $O(\alpha m)$ triangle listing and $O(\alpha^2 m)$ $K_4$ listing. Nearly all modern static subgraph-counting algorithms build on this orientation~\cite{ortmann2017efficient,pinar2017escape,bera2020linear,bressan2021faster,bera2022counting}.
+
+Dynamic subgraph counting, however, largely developed around a coarser parameter. Eppstein and Spiro~\cite{eppstein2012hindex} observed that the $h$-index of the degree sequence (the largest $h$ such that at least $h$ vertices have degree at least $h$) changes slowly under edge updates and partitions $V$ into at most $h$ heavy vertices and a remainder of maximum degree at most $h$. Using this partition, they maintain the three-vertex induced census in $O(h)$ expected amortized time per update and $O(mh)$ space. Eppstein, Goodrich, Strash, and Trott~\cite{eppstein2012extended} extend the approach to all four-vertex subgraph counts in $O(h^2)$ expected amortized time and $O(mh^2)$ space. Both papers explicitly ask whether $h$ can be replaced by the arboricity or degeneracy $\alpha$. Since $\alpha \le h$ always holds, and $h$ can exceed $\alpha$ by an unbounded factor (e.g., $h$ disjoint stars of $h$ leaves each have $\alpha = 1$ and $h = \Theta(\sqrt{m})$), closing this gap is both theoretically natural and practically significant.
+
+\paragraph{The core obstacle}
+The $h$-partition provides two properties that a degeneracy orientation lacks: there are only $O(h)$ high-degree vertices (so a table indexed by pairs of heavy vertices has $O(h^2)$ entries), and every remaining vertex has total degree at most $h$ (so its full neighborhood can be scanned in $O(h)$ time). In a graph of degeneracy $\alpha = 2$, arbitrarily many vertices can have degree $\Theta(n)$ simultaneously, and two adjacent vertices $x$ and $y$ can share $\Theta(n)$ common back-neighbors $S_{\mathrm{lo}}(x,y) = \{w \in N(x) \cap N(y) : w \prec x, y\}$. Consequently, any formula that enumerates $S(x,y)$ or scans the full neighborhood of an endpoint takes $\Omega(n)$ time even when $\alpha = 2$. A degeneracy-parameterized dynamic structure must therefore evaluate every counting delta by scanning only forward neighborhoods $\fw(\cdot)$ of size $O(\alpha)$, while aggregating all contributions from $S_{\mathrm{lo}}(x,y)$ into sparse tables whose entries are updated solely along forward edges.
+
+\subsection{Main Results}
+
+Throughout, subgraph counts for four-vertex patterns are \emph{non-induced} (copies as subgraphs, not necessarily induced), while the three-vertex census covers all four induced three-vertex patterns. Our first result resolves the promise-model setting.
+
+\begin{theorem}[Promise Model]
+\label{thm:main-intro}
+Let $G = (V, E)$ be an $n$-vertex dynamic graph whose arboricity remains at most $c$ throughout all edge insertions and deletions, where $c$ is known in advance (so $\alpha \le 2c = O(c)$). There is a randomized data structure using $O(m\alpha^2)$ space that maintains the exact counts of triangles ($\tau$), $2$-paths ($\#P_2$), claws ($\#K_{1,3}$), $4$-paths ($\#P_4$), paws ($\#\mathrm{paw}$), and $4$-cliques ($\#K_4$), together with per-vertex triangle counts $t_v$, supporting:
+\begin{itemize}
+\item every global count query in $O(1)$ worst-case time and every per-vertex $t_v$ query in $O(\alpha^2)$ worst-case time;
+\item edge insertions in $O\!\left(\alpha^2 + \frac{\log n}{\alpha}\right)$ expected amortized time; and
+\item edge deletions in $O\!\left(\alpha^2 \log n + \frac{\log^2 n}{\alpha}\right)$ expected amortized time.
+\end{itemize}
+Whenever $\alpha = \Omega((\log n)^{1/3})$, these simplify to $O(\alpha^2)$ per insertion and $O(\alpha^2 \log n)$ per deletion. Restricted to the three-vertex induced census, the claw, and the $4$-path, the space drops to $O(m\alpha)$ and the update times improve to $O(\alpha + (\log n)/\alpha)$ per insertion and $O(\alpha \log n + (\log^2 n)/\alpha)$ per deletion. Replacing hash tables by balanced binary search trees yields deterministic amortized bounds with an additional factor of $O(\log n)$.
+\end{theorem}
+
+Our second main result removes the bounded-arboricity promise completely, adapting both upward and downward while preserving bounded intermediate out-degrees throughout every reorientation cascade.
+
+\begin{theorem}[Adaptive Maintenance Without a Promise]
+\label{thm:adaptive}
+Starting from an empty $n$-vertex graph and without any advance knowledge of the arboricity or degeneracy, there is a randomized data structure maintaining all six subgraph counts ($\tau, \#P_2, \#K_{1,3}, \#P_4, \#\mathrm{paw}, \#K_4$) and per-vertex triangle counts $t_v$ with:
+\begin{itemize}
+\item $O(1)$ worst-case global count queries and $O(\hat{c}_t^2)$ worst-case $t_v$ queries, using $O(m_t \hat{c}_t^2)$ space at step $t$, where $\hat{c}_t$ is the current power-of-two arboricity estimate ($\hat{c}_t \le 2\alpha_{\max}$);
+\item over any sequence of $I$ insertions and $D$ deletions with peak degeneracy $\alpha_{\max} = \max_t \alpha(G_t)$, expected amortized time $O(\alpha_{\max}^2 \log n + \log^2 n)$ per insertion and $O(\alpha_{\max}^2)$ per deletion; and
+\item \emph{epoch-local downward adaptation}: partitioning the stream into epochs separated by scheduled rebuilds after $\lfloor m_0 / 2 \rfloor$ deletions, the total expected work in any completed epoch $r$ depends only on that epoch's peak degeneracy $\alpha_r = \max_{t \in \text{epoch } r} \alpha(G_t)$, namely $O\bigl(I_r(\alpha_r^2 \log n + \log^2 n) + D_r \alpha_r^2\bigr)$.
+\end{itemize}
+Restricted to the three-vertex induced census, the claw, and $P_4$, all $\alpha_{\max}^2$ and $\alpha_r^2$ factors drop to $\alpha_{\max}$ and $\alpha_r$ (with space $O(m_t \hat{c}_t)$). Using balanced binary search trees yields deterministic amortized bounds at an additional factor of $O(\log n)$.
+\end{theorem}
+
+Next, we establish conditional lower bounds parameterized by $\alpha$ showing that our bounds for triangles, $P_4$, and $K_4$ are tight up to subpolynomial and polylogarithmic factors across the polynomial degeneracy spectrum.
+
+\begin{theorem}[OMv Lower Bounds Parameterized by Degeneracy]
+\label{thm:omv-lb}
+Assume the Online Matrix-Vector Multiplication (OMv) conjecture~\cite{henzinger2015unifying}. For every constant $\gamma \in (0, 1]$ and every constant $\varepsilon > 0$, there is no dynamic algorithm (even randomized with error probability at most $1/3$ and arbitrary polynomial preprocessing) on $n$-vertex graphs whose degeneracy remains at most $\alpha = \Theta(n^\gamma)$ throughout that maintains any of:
+\begin{enumerate}
+\item triangle count $\tau$ (or triangle detection, or per-vertex $t_v$),
+\item $4$-path count $\#P_4$,
+\item paw count $\#\mathrm{paw}$ (or paw detection),
+\item $4$-clique count $\#K_4$ (or $K_4$ detection),
+\item $4$-cycle count $\#C_4$, or
+\item diamond count $\#\mathrm{diamond}$ (or diamond detection),
+\end{enumerate}
+with amortized update time $O(\alpha^{1-\varepsilon})$ and query time $O(n \alpha^{1-\varepsilon})$.
+\end{theorem}
+
+\begin{theorem}[Combinatorial $4$-Clique Lower Bound for $K_4$]
+\label{thm:k4-lb}
+Assume the Combinatorial $4$-Clique Hypothesis~\cite{abboud2015if,lincoln2018tight}. For every constant $\gamma \in (1/4, 1]$ and every constant $\varepsilon > 0$, no combinatorial dynamic (even insertion-only) algorithm on $n$-vertex graphs of degeneracy at most $\alpha = \Theta(n^\gamma)$ can maintain $\#K_4$ (or detect $K_4$) with $O(n)$ initialization, $O(\alpha^{2-\varepsilon})$ amortized update time, and $O(\alpha^{4-\varepsilon})$ query time. For algorithms with $O(1)$ empty-graph initialization (touching only non-isolated vertices), the same lower bound holds for every constant $\gamma \in (0, 1]$.
+\end{theorem}
+
+Table~\ref{tab:bounds} summarizes our upper and lower bounds alongside prior work. While exact triangle counting in $\tilde{O}(\alpha)$ amortized time without a promise was already achieved by Lu and Tao~\cite{lu2021towards}, our bounds for $P_4$ ($\tilde{O}(\alpha)$), per-vertex triangle counts ($\tilde{O}(\alpha^2)$), the paw ($\tilde{O}(\alpha^2)$), and $K_4$ ($\tilde{O}(\alpha^2)$), together with the $\alpha$-parameterized conditional lower bounds, are new.
+
+\begin{table}[t]
+\centering
+\caption{Amortized update time per pattern. Promise column: Theorem~\ref{thm:main-intro} (insertions, for $\alpha = \Omega((\log n)^{1/3})$; deletions incur an $O(\log n)$ factor). Adaptive column: Theorem~\ref{thm:adaptive} (no promise; deletions are $O(\alpha_{\max})$ or $O(\alpha_{\max}^2)$ with no $\log n$ factor). Lower bounds: Theorems~\ref{thm:omv-lb} and~\ref{thm:k4-lb} for $\alpha = \Theta(n^\gamma)$ (comb.\ denotes combinatorial algorithms). Prior columns cite Eppstein--Spiro~\cite{eppstein2012hindex}, Eppstein et al.~\cite{eppstein2012extended}, Kara et al.~\cite{kara2020maintaining}, and Hanauer et al.~\cite{hanauer2022fully}.}
+\label{tab:bounds}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+Pattern & Promise (ins.) & Adaptive (ins./del.) & Lower bound & $h$-index & Edge count \\
+\midrule
+Triangle         & $O(\alpha)$   & $\tilde{O}(\alpha)$ / $O(\alpha)$     & $\alpha^{1-o(1)}$ (OMv)        & $O(h)$   & $O(m^{1/2})$ \\
+$2$-path         & $O(1)$        & $O(1)$ / $O(1)$                       & $\Omega(1)$                    & $O(1)$   & $O(1)$ \\
+Claw $K_{1,3}$   & $O(1)$        & $O(1)$ / $O(1)$                       & $\Omega(1)$                    & $O(1)$   & $O(1)$ \\
+$4$-path $P_4$   & $O(\alpha)$   & $\tilde{O}(\alpha)$ / $O(\alpha)$     & $\alpha^{1-o(1)}$ (OMv)        & $O(h^2)$ & $O(m^{1/2})$ \\
+Paw              & $O(\alpha^2)$ & $\tilde{O}(\alpha^2)$ / $O(\alpha^2)$ & $\alpha^{1-o(1)}$ (OMv)        & $O(h^2)$ & $O(m^{2/3})$ \\
+$K_4$            & $O(\alpha^2)$ & $\tilde{O}(\alpha^2)$ / $O(\alpha^2)$ & $\alpha^{2-o(1)}$ (comb.)      & $O(h^2)$ & $O(m)$ \\
+Per-vertex $t_v$ & $O(\alpha^2)$ & $\tilde{O}(\alpha^2)$ / $O(\alpha^2)$ & $\alpha^{1-o(1)}$ (OMv)        & ---      & --- \\
+\midrule
+$4$-cycle $C_4$  & open          & open                                  & $\alpha^{1-o(1)}$ (OMv)        & $O(h^2)$ & $O(m^{2/3})$ \\
+Diamond          & open          & open                                  & $\alpha^{1-o(1)}$ (OMv)        & $O(h^2)$ & $O(m^{2/3})$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Organization}
+Section~\ref{sec:related} reviews related work. Section~\ref{sec:prelim} establishes preliminaries and proves our acyclic max-order Brodal--Fagerberg orientation lemma. Section~\ref{sec:tables} defines the five sparse tables and their fixed-order maintenance, and Section~\ref{sec:counting} proves all six counting algorithms. Section~\ref{sec:reorient} proves consecutive adjacent reorientation repair and completes the proof of Theorem~\ref{thm:main-intro}. Section~\ref{sec:adaptive} removes the arboricity promise and proves Theorem~\ref{thm:adaptive}. Section~\ref{sec:lb} proves Theorems~\ref{thm:omv-lb} and~\ref{thm:k4-lb} and characterizes the $C_4$/diamond acyclic-orientation bottleneck. Section~\ref{sec:experiments} summarizes empirical validation and brute-force verification, and Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Dynamic subgraph counting}
+Eppstein and Spiro~\cite{eppstein2012hindex} maintain the three-vertex induced census in $O(h)$ expected amortized time and $O(mh)$ space; Eppstein et al.~\cite{eppstein2012extended} extend this to all four-vertex induced counts in $O(h^2)$ expected amortized time and $O(mh^2)$ space. In general graphs, Kara et al.~\cite{kara2020maintaining} maintain triangle counts in $O(m^{1/2})$ amortized time, and Hanauer et al.~\cite{hanauer2022fully} maintain four-vertex counts in $O(m^{1/2})$ to $O(m)$ time with matching OMv and Combinatorial $4$-Clique lower bounds (see also the survey~\cite{hanauer2022recent}). Parameterized by arboricity, Kopelowitz et al.~\cite{kopelowitz2016higher} maintain dynamic triangle counting in $O(\alpha \log n)$ time under worst-case/amortized orientation frameworks, and Lu and Tao~\cite{lu2021towards} maintain exact triangle counts in $\tilde{O}(\alpha)$ amortized time without a promise on $\alpha$. Dvo\v{r}\'{a}k and T\r{u}ma~\cite{dvorak2013dynamic} maintain arbitrary fixed-size subgraphs in classes of bounded expansion, with super-polynomial dependence on the expansion parameter.
+
+\paragraph{Static sparsity-parameterized subgraph counting}
+Chiba and Nishizeki~\cite{chiba1985arboricity} introduced degeneracy-oriented triangle and clique listing in $O(\alpha m)$ and $O(\alpha^2 m)$ time. Subsequent static algorithms exploit acyclic orientations to count all four- and five-vertex motifs in $O(\alpha m)$ to $O(\alpha^2 m)$ time~\cite{ortmann2017efficient,pinar2017escape,bera2020linear,bressan2021faster,bera2022counting,eppstein2013listing,alon1997finding,latapy2008main,itai1978finding,schank2005finding,berry2015why,lin2012arboricity}.
+
+\paragraph{Dynamic graph orientations}
+In the promise model ($c \ge a$ fixed), Brodal and Fagerberg~\cite{brodal1999dynamic} maintain an orientation of maximum out-degree $4c$ with $O(1)$ amortized reorientations per insertion and $O(\log n)$ per deletion. Kowalik~\cite{kowalik2007adjacency}, Kopelowitz et al.~\cite{kopelowitz2014orienting}, and Berglin and Brodal~\cite{berglin2020simple} study worst-case and amortized tradeoffs between out-degree and recourse. Without an arboricity promise, Sawlani and Wang~\cite{sawlani2020near} and Christiansen et al.~\cite{christiansen2024adaptive} (see also~\cite{chekuri2024adaptive}) maintain $(1+\varepsilon)$-approximate out-orientations in polylogarithmic worst-case time, but their orientations may contain directed cycles. Liu et al.~\cite{liu2022parallel} maintain an explicitly acyclic $(4+\varepsilon)$-approximate orientation via a level hierarchy in $O(\log^2 n)$ amortized work, and Dhulipala et al.~\cite{dhulipala2021parallel} study parallel batch-dynamic peeling (see also~\cite{barenboim2010sublogarithmic}). For our five-table repair bounds, we require both acyclicity (an explicit total order $\prec$) and bounded out-degree at every intermediate step of a cascade; Sections~\ref{sec:prelim} and~\ref{sec:adaptive} achieve both properties directly.
+
+\section{Preliminaries and Acyclic Dynamic Orientations}
+\label{sec:prelim}
+
+Let $G = (V, E)$ be a simple undirected graph with $n = |V|$ and $m = |E|$. Write $N(v)$ for the neighborhood of $v$, $d_v = |N(v)|$ for its degree, $S(u,v) = N(u) \cap N(v)$ for the common neighborhood of $\{u,v\}$, and $\cod(u,v) = |S(u,v)|$ for its codegree. The degeneracy $\alpha$ and arboricity $a$ satisfy $a \le \alpha \le 2a - 1$~\cite{nashwilliams1964decomposition,matula1983smallest}, and the $h$-index satisfies $\alpha \le h \le \sqrt{2m}$.
+
+We maintain a total order $\prec$ on $V$ and partition each neighborhood into forward and backward sets:
+\[
+\fw(v) = \{u \in N(v) : v \prec u\}, \qquad \bw(v) = \{u \in N(v) : u \prec v\}.
+\]
+We abbreviate \lq\lq $w \prec u$ and $w \prec v$\rq\rq\ as $w \prec u,v$, and write $\Delta^+ = \max_{v \in V} |\fw(v)|$.
+
+\paragraph{Model and dictionaries}
+We work in the bounded-arboricity promise model of Brodal and Fagerberg~\cite{brodal1999dynamic}: a bound $c \ge a$ is known in advance and never exceeded by any intermediate graph in the update sequence, so $\alpha = O(c)$ throughout. Adjacency sets and tables are stored in dynamic hash tables supporting $O(1)$ expected amortized lookup, insertion, and deletion (with standard halving/rebuilding on deletions so space remains proportional to the number of non-zero entries). Replacing hash tables by balanced binary search trees makes all time bounds deterministic at an extra factor of $O(\log n)$.
+
+\paragraph{Why acyclicity is required}
+Every comparison made by our data structure is between two adjacent vertices. Under a general (possibly cyclic) low-out-degree orientation, a triangle can be a directed $3$-cycle, in which case every vertex of the triangle has out-degree $1$ inside the triangle and the rank-role decomposition of Lemma~\ref{lem:roles} is undefined. Requiring $\prec$ to be a total order eliminates directed cycles.
+
+\begin{lemma}[Acyclic Max-Order Brodal--Fagerberg Orientation]
+\label{lem:bf}
+In the promise model with arboricity bound $c$, the orientation algorithm of Brodal and Fagerberg~\cite{brodal1999dynamic} can be implemented so that:
+\begin{enumerate}
+\item the orientation is induced at all times by a maintained total order $\prec$ supporting $O(1)$ worst-case comparisons;
+\item every reorientation cascade decomposes into a sequence of \emph{adjacent consecutive transpositions}, where reversing $(u, v)$ with $u \prec v$ occurs only when no neighbor of $u$ lies strictly between $u$ and $v$ in $\prec$;
+\item at every intermediate step of every cascade, every vertex $v \in V$ satisfies $|\fw(v)| \le 4c + 1$; and
+\item the amortized number of edge reversals remains $O(1)$ per insertion and $O(\log n)$ per deletion, with additional order-maintenance and heap overhead of $O(\log \alpha + (\log n)/\alpha)$ per edge reversal.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Maintain $\prec$ in the order-maintenance data structure of Dietz and Sleator~\cite{dietz1987two}, which supports order comparisons, deletions, and insertions at the maximum position in $O(1)$ worst-case time.
+
+Brodal and Fagerberg's algorithm triggers a vertex reorientation whenever a vertex $u$ exceeds the out-degree threshold $4c$: all out-edges of $u$ are reversed, setting $|\fw(u)| = 0$ and incrementing $|\fw(w)|$ by $1$ for each former out-neighbor $w \in \fw(u)$. Implementing this operation by deleting $u$ from its current position in $\prec$ and reinserting $u$ at the maximum position of $\prec$ reverses precisely the edges in $\fw(u)$ and leaves every edge in $\bw(u)$ unchanged, because every $w \in \bw(u)$ still satisfies $w \prec u$ afterwards while every $v \in \fw(u)$ now satisfies $v \prec u$.
+
+To control intermediate out-degrees during a cascade, maintain the set $Q = \{v \in V : |\fw(v)| > 4c\}$ of overflowing vertices in a binary max-heap keyed by $\prec$, and repeatedly extract $u = \arg\max_{\prec} Q$. We prove by induction on the steps of the cascade that $|\fw(v)| \le 4c + 1$ for all $v \in V$. Before the cascade begins (immediately after inserting $\{x,y\}$ with $x \prec y$), only $x$ can exceed $4c$, and $|\fw(x)| \le 4c + 1$. When $u = \arg\max_{\prec} Q$ is extracted, every $w \in \fw(u)$ satisfies $u \prec w$; by maximality of $u$, $w \notin Q$, so $|\fw(w)| \le 4c$ prior to moving $u$. Because $G$ is simple, reversing $\fw(u)$ increments $|\fw(w)|$ by exactly $1$ to at most $4c + 1$ (inserting $w$ into $Q$ if it reaches $4c + 1$) and reduces $|\fw(u)|$ to $0$. Thus $|\fw(v)| \le 4c + 1$ holds throughout the cascade.
+
+To decompose moving $u$ to the maximum position into consecutive adjacent transpositions, sort $\fw(u)$ in strictly increasing order of $\prec$ as $w_1 \prec w_2 \prec \dots \prec w_k$ ($k = 4c + 1$), and move $u$ conceptually past $w_1, w_2, \dots, w_k$ one by one. Transposing $u$ past non-neighbors changes no comparison between adjacent vertices. At the moment $u$ is transposed past $w_i$, every neighbor $w_j$ with $j < i$ already satisfies $w_j \prec u$ and every neighbor $w_j$ with $j > i$ satisfies $w_i \prec w_j$, so no neighbor of $u$ lies strictly between $u$ and $w_i$. After $w_k$, update $u$ to the maximum position in the Dietz--Sleator list.
+
+Finally, Brodal and Fagerberg's potential analysis depends only on the set of vertex reversals performed, not on the tie-breaking order among overflowing vertices, so the amortized number of edge reversals remains $O(1)$ per insertion and $O(\log n)$ per deletion. Each vertex move reverses $k = 4c + 1 = \Theta(\alpha)$ edges and pays $O(k \log k) = O(\alpha \log \alpha)$ to sort $\fw(u)$ plus $O(\log n)$ for one heap insertion and one extract-max, which amortizes to $O(\log \alpha + (\log n)/\alpha)$ per edge reversal.
+\end{proof}
+
+\section{The Five Tables and Common-Neighborhood Queries}
+\label{sec:tables}
+
+Fix the maintained total order $\prec$ with $\Delta^+ \le 4c + 1 = O(\alpha)$. Alongside the adjacency sets, forward sets $\fw(v)$, degrees $d_v$, and global counts, we maintain five tables:
+\begin{align}
+\Dtab[u,v] &= \bigl| \{ w \in S(u,v) : w \prec u,v \} \bigr|, \label{eq:D}\\
+\Dd[u,v] &= \sum_{w \in S(u,v),\; w \prec u,v} d_w, \label{eq:Dw}\\
+\Gthree[u,v] &= \bigl| \{ \{a,b\} \in E : a,b \in S(u,v) \text{ and } a,b \prec u,v \} \bigr|, \label{eq:G}\\
+\Dthree[u,v,x] &= \bigl| \{ w \in N(u) \cap N(v) \cap N(x) : w \prec u,v,x \} \bigr|, \label{eq:D3}\\
+\Ttab[v] &= \sum_{w \in \bw(v)} d_w. \label{eq:T}
+\end{align}
+Here $\Dtab$, $\Dd$, and $\Gthree$ are keyed by unordered vertex pairs, $\Dthree$ by unordered triples, and $\Ttab$ by single vertices. We also store two per-vertex triangle role counters,
+\[
+\Htab[v] = \bigl|\{\{a,b\} \in E : a,b \in \bw(v)\}\bigr|, \qquad
+\Mtab[v] = \bigl|\{\{a,b\} \in E : a \in \bw(v),\, b \in \fw(v)\}\bigr|,
+\]
+and define, without storing, the third role counter $\Ltab[v] = |\{\{a,b\} \in E : a,b \in \fw(v)\}|$. Because $\prec$ is a total order, every triangle through $v$ assigns $v$ to exactly one of the three roles (highest, middle, or lowest), so the per-vertex triangle count is
+\begin{equation}
+t_v = \Htab[v] + \Mtab[v] + \Ltab[v]. \label{eq:tv}
+\end{equation}
+
+\paragraph{Space bound}
+Any zero-valued entry in $\Dtab, \Dd, \Gthree, \Dthree$ is immediately deleted from its hash table, and dynamic hash tables are rebuilt whenever their load drops below a constant fraction of capacity ($O(1)$ amortized work per table write). Every non-zero entry of $\Dtab$, $\Dd$, or $\Gthree$ corresponds to a pair $\{u,v\} \subseteq \fw(w)$ for at least one witness $w$, so their combined support has size at most $\sum_{w \in V} \binom{|\fw(w)|}{2} \le \frac{\Delta^+}{2}\sum_{w \in V} |\fw(w)| = O(m\alpha)$. Similarly, $\Dthree$ has support at most $\sum_{w \in V} \binom{|\fw(w)|}{3} = O(m\alpha^2)$. Total space is therefore $O(m\alpha^2)$ (and $O(m\alpha)$ when $\Dthree$ is omitted).
+
+\begin{lemma}[Codegree and Degree-Weighted Codegree Queries]
+\label{lem:cod}
+For any pair $\{u,v\}$ with $u \prec v$,
+\begin{align}
+\cod(u,v) &= \bigl|\{w \in \fw(u) : w \in N(v)\}\bigr| + \Dtab[u,v], \label{eq:codquery}\\
+\sum_{w \in S(u,v)} d_w &= \sum_{w \in \fw(u),\; w \in N(v)} d_w + \Dd[u,v]. \label{eq:sumdegquery}
+\end{align}
+Both quantities are computed in $O(\alpha)$ worst-case time (assuming $O(1)$ dictionary lookup).
+\end{lemma}
+
+\begin{proof}
+Partition $S(u,v)$ according to whether $u \prec w$ or $w \prec u$. If $u \prec w$, then $w \in \fw(u)$ and is found by scanning $\fw(u)$ and testing membership in $N(v)$ in $O(|\fw(u)|) = O(\alpha)$ time. If $w \prec u$, then $w \prec u \prec v$, so $w$ is counted in $\Dtab[u,v]$ by~\eqref{eq:D} and contributes $d_w$ to $\Dd[u,v]$ by~\eqref{eq:Dw}. Since $u, v \notin S(u,v)$, the partition is exact.
+\end{proof}
+
+\begin{lemma}[Exact Maintenance of $\Dtab$, $\Dd$, and $\Ttab$]
+\label{lem:dw}
+Given the order $\prec$, under an edge insertion or deletion, $\Dtab$ and $\Ttab$ are maintained in $O(\alpha)$ time and $\Dd$ in $O(\alpha^2)$ time.
+\end{lemma}
+
+\begin{proof}
+Let $\{x,y\}$ be the updated edge with $x \prec y$. We state both insertion and deletion explicitly to avoid any off-by-one ambiguity between pre- and post-update degrees.
+
+\emph{Insertion of $\{x,y\} \notin E$.} Let $d_x^{\mathrm{pre}}, d_y^{\mathrm{pre}}$ be the degrees before insertion, and let $\fw^{\mathrm{pre}}(v)$ denote the forward set before $\{x,y\}$ is added. After incrementing $d_x \gets d_x^{\mathrm{pre}} + 1$ and $d_y \gets d_y^{\mathrm{pre}} + 1$ (writing $d_x^{\mathrm{post}} = d_x^{\mathrm{pre}} + 1$):
+\begin{enumerate}
+\item For each $v \in \{x,y\}$, the degree increment of $+1$ at $v$ increases $\Ttab[a]$ by $1$ for every $a \in \fw^{\mathrm{pre}}(v)$ ($O(\alpha)$ time) and increases $\Dd[a,b]$ by $1$ for every unordered pair $\{a,b\} \subseteq \fw^{\mathrm{pre}}(v)$ ($O(\alpha^2)$ time).
+\item Adding $y$ to $\fw(x)$ makes $x$ a new witness (with its updated degree $d_x^{\mathrm{post}}$) for every pair $\{y,w\}$ with $w \in \fw^{\mathrm{pre}}(x)$, and makes $x$ a new back-neighbor of $y$. Accordingly, for each $w \in \fw^{\mathrm{pre}}(x)$, set $\Dtab[y,w] \mathrel{+}= 1$ and $\Dd[y,w] \mathrel{+}= d_x^{\mathrm{post}}$ ($O(\alpha)$ time), and set $\Ttab[y] \mathrel{+}= d_x^{\mathrm{post}}$ ($O(1)$ time).
+\end{enumerate}
+Every pair $\{a,b\} \subseteq \fw^{\mathrm{pre}}(x)$ already had $x$ as a witness and received $+1$ in Step~1; every new pair $\{y,w\}$ with $w \in \fw^{\mathrm{pre}}(x)$ was not touched in Step~1 and received $d_x^{\mathrm{post}}$ in Step~2. Likewise $\Ttab[y]$ received $d_x^{\mathrm{post}}$ in Step~2 and was not touched in Step~1 (since $y \notin \fw^{\mathrm{pre}}(x)$). Thus all three tables match~\eqref{eq:D}, \eqref{eq:Dw}, and~\eqref{eq:T} after inserting $\{x,y\}$ into $E$.
+
+\emph{Deletion of $\{x,y\} \in E$.} First remove $\{x,y\}$ from the adjacency and forward sets, leaving $\fw^{\mathrm{post}}(x) = \fw^{\mathrm{pre}}(x) \setminus \{y\}$, while keeping $d_x^{\mathrm{pre}}$ before decrementing:
+\begin{enumerate}
+\item Remove $x$'s witness contributions via the deleted edge: for each $w \in \fw^{\mathrm{post}}(x)$, set $\Dtab[y,w] \mathrel{-}= 1$ and $\Dd[y,w] \mathrel{-}= d_x^{\mathrm{pre}}$; set $\Ttab[y] \mathrel{-}= d_x^{\mathrm{pre}}$.
+\item Propagate the degree decrement of $-1$ at $x$ and $y$ to the remaining forward sets: for each $v \in \{x,y\}$, decrement $\Ttab[a]$ by $1$ for every $a \in \fw^{\mathrm{post}}(v)$ and decrement $\Dd[a,b]$ by $1$ for every pair $\{a,b\} \subseteq \fw^{\mathrm{post}}(v)$.
+\item Decrement $d_x$ and $d_y$ by $1$.
+\end{enumerate}
+This is the exact inverse of the insertion steps, restoring~\eqref{eq:D}, \eqref{eq:Dw}, and~\eqref{eq:T} in $O(\alpha)$ time for $\Dtab, \Ttab$ and $O(\alpha^2)$ time for $\Dd$.
+\end{proof}
+
+\section{Subgraph Counting Algorithms}
+\label{sec:counting}
+
+For any absent edge $\{x,y\} \notin E$ (with $x \prec y$), every counting delta below is a function of the graph $G \setminus \{\{x,y\}\}$ and its tables. Consequently, on insertion of $\{x,y\}$ we evaluate the deltas on the pre-insertion graph and add them to the global counts before updating the tables; on deletion of $\{x,y\}$ we first remove $\{x,y\}$ and update all tables to match $G \setminus \{\{x,y\}\}$, and then evaluate the identical delta formulas on $G \setminus \{\{x,y\}\}$ and subtract them. It therefore suffices to prove each delta formula for inserting $\{x,y\}$ into $G \setminus \{\{x,y\}\}$.
+
+\subsection{Three-Vertex Census, Claw, and $4$-Path}
+
+\begin{theorem}[Three-Vertex Induced Census]
+\label{thm:three}
+Given $\prec$, the triangle count $\tau$ and $2$-path count are maintained in $O(\alpha)$ time per edge update, and all four induced three-vertex subgraph counts follow in $O(1)$ additional time.
+\end{theorem}
+
+\begin{proof}
+Inserting $\{x,y\}$ creates exactly the triangles $\{x,y,w\}$ with $w \in S(x,y)$, so $\Delta\tau = \cod(x,y)$, computable in $O(\alpha)$ time by Lemma~\ref{lem:cod}. The $2$-path count $\sum_v \binom{d_v}{2}$ increases by $d_x + d_y$ (pre-insertion degrees) in $O(1)$ time. The four induced three-vertex counts follow from $\tau$, the $2$-path count, $m$, and $n$ via the standard upper-triangular linear system~\cite{eppstein2012hindex}.
+\end{proof}
+
+\begin{theorem}[Claw and $4$-Path]
+\label{thm:p4}
+Given $\prec$, the non-induced counts of the claw $K_{1,3}$ and the $4$-path $P_4$ are maintained in $O(\alpha)$ time per edge update.
+\end{theorem}
+
+\begin{proof}
+The claw count $\sum_v \binom{d_v}{3}$ changes by $\binom{d_x}{2} + \binom{d_y}{2}$ in $O(1)$ time. For $P_4$, every edge $\{u,v\}$ is the middle edge of $(d_u - 1)(d_v - 1) - \cod(u,v)$ distinct $4$-paths, and summing over all edges counts every triangle three times:
+\begin{equation}
+\#P_4 = \sum_{\{u,v\} \in E} (d_u - 1)(d_v - 1) - 3\tau.
+\label{eq:p4}
+\end{equation}
+Inserting $\{x,y\}$ adds the new edge term $d_x d_y$ (using pre-insertion degrees), increases $(d_x - 1)(d_w - 1)$ by $d_w - 1$ for every $w \in N(x)$ (totaling $P_x := \sum_{w \in N(x)}(d_w - 1)$), symmetrically adds $P_y$, and increases $\tau$ by $\cod(x,y)$. Hence
+\begin{equation}
+\Delta\#P_4 = d_x d_y + P_x + P_y - 3\,\cod(x,y).
+\label{eq:dp4}
+\end{equation}
+Splitting $N(x) = \bw(x) \sqcup \fw(x)$ gives
+\begin{equation}
+P_x = \Ttab[x] + \sum_{w \in \fw(x)} d_w - d_x,
+\label{eq:Px}
+\end{equation}
+which is evaluated in $O(\alpha)$ time using~\eqref{eq:T}, and similarly for $P_y$. Maintaining $\Dtab$ and $\Ttab$ takes $O(\alpha)$ time by Lemma~\ref{lem:dw}.
+\end{proof}
+
+\subsection{Per-Vertex Triangle Counts and the Paw}
+
+\begin{lemma}[Triangle Role Maintenance]
+\label{lem:roles}
+Given $\prec$, the role tables $\Htab$ and $\Mtab$ are maintained in $O(\alpha)$ time per edge update, and $\Ltab[v]$ is computed on demand in $O(\alpha^2)$ worst-case time. Consequently, $t_v$ is answered in $O(\alpha^2)$ worst-case time for any vertex $v$.
+\end{lemma}
+
+\begin{proof}
+For an insertion of $\{x,y\}$ with $x \prec y$ (and with sign $-1$ for deletion, evaluated when $\{x,y\}$ is absent from $E$ and before $\Dtab$ is updated on insertion / after $\Dtab$ is updated on deletion; note $\Dtab[x,y]$ itself is unchanged by $\{x,y\}$), every affected triangle is $\{x,y,w\}$ with $w \in S(x,y)$. Since $\prec$ is a total order, exactly three disjoint cases arise:
+\begin{itemize}
+\item $x \prec y \prec w$: then $w \in \fw(x) \cap N(y)$ with $y \prec w$; increment $\Mtab[y]$ and $\Htab[w]$ by $1$.
+\item $x \prec w \prec y$: then $w \in \fw(x) \cap N(y)$ with $w \prec y$; increment $\Mtab[w]$ and $\Htab[y]$ by $1$.
+\item $w \prec x \prec y$: $x$ is middle and $y$ is highest; the number of such $w$ is $\Dtab[x,y]$ by~\eqref{eq:D}, so increment $\Mtab[x]$ and $\Htab[y]$ by $\Dtab[x,y]$ in $O(1)$ time without visiting any $w$.
+\end{itemize}
+The first two cases are enumerated by scanning $\fw(x)$ in $O(\alpha)$ time. Finally, $\Ltab[v]$ counts edges with both endpoints in $\fw(v)$, which is computed on demand by testing all $\binom{|\fw(v)|}{2} = O(\alpha^2)$ pairs in $\fw(v)$ for adjacency, yielding $t_v = \Htab[v] + \Mtab[v] + \Ltab[v]$.
+\end{proof}
+
+\begin{theorem}[Paw]
+\label{thm:paw}
+Given $\prec$, the non-induced count of paws is maintained in $O(\alpha^2)$ time per edge update.
+\end{theorem}
+
+\begin{proof}
+A paw consists of a triangle together with one pendant edge incident to one of its three vertices, so
+\begin{equation}
+\#\mathrm{paw} = \sum_{\{a,b,c\}\text{ triangle}} \bigl((d_a - 2) + (d_b - 2) + (d_c - 2)\bigr).
+\label{eq:paw}
+\end{equation}
+When $\{x,y\}$ is inserted (with pre-insertion degrees $d_v$ and pre-insertion triangle counts $t_x, t_y$), every existing triangle through $x$ gains $+1$ at $x$ (contributing $t_x$), every existing triangle through $y$ gains $+1$ at $y$ (contributing $t_y$), and each new triangle $\{x,y,w\}$ ($w \in S(x,y)$) contributes $(d_x + 1 - 2) + (d_y + 1 - 2) + (d_w - 2) = d_x + d_y + d_w - 4$. Summing over $S(x,y)$ gives
+\begin{equation}
+\Delta\#\mathrm{paw} = t_x + t_y + \cod(x,y)\,(d_x + d_y - 4) + \sum_{w \in S(x,y)} d_w.
+\label{eq:dpaw}
+\end{equation}
+By Lemma~\ref{lem:cod}, $\cod(x,y)$ and $\sum_{w \in S(x,y)} d_w$ are computed in $O(\alpha)$ time; by Lemma~\ref{lem:roles}, $t_x$ and $t_y$ are computed in $O(\alpha^2)$ time; and maintaining $\Dd$ takes $O(\alpha^2)$ time by Lemma~\ref{lem:dw}.
+\end{proof}
+
+\subsection{The $K_4$ Count}
+
+Inserting $\{x,y\}$ with $x \prec y$ creates one new $K_4$ for every edge with both endpoints in $S(x,y)$. Partition $S(x,y)$ into
+\[
+S_{\mathrm{hi}} = S(x,y) \cap \fw(x), \qquad S_{\mathrm{lo}} = \{w \in S(x,y) : w \prec x\},
+\]
+where $|S_{\mathrm{hi}}| \le \Delta^+ = O(\alpha)$ while $|S_{\mathrm{lo}}|$ can be $\Theta(n)$.
+
+\begin{lemma}[Maintenance of $\Dthree$]
+\label{lem:d3}
+Given $\prec$, $\Dthree$ is maintained in $O(\alpha^2)$ time per edge update.
+\end{lemma}
+
+\begin{proof}
+A vertex $w$ contributes $1$ to $\Dthree[p,q,r]$ iff $p, q, r \in \fw(w)$. Inserting $\{x,y\}$ with $x \prec y$ adds $y$ to $\fw(x)$ and alters no other forward set, so the only changed entries are $\Dthree[y,q,r] \mathrel{+}= 1$ for unordered pairs $\{q,r\} \subseteq \fw^{\mathrm{pre}}(x)$, of which there are $\binom{|\fw^{\mathrm{pre}}(x)|}{2} = O(\alpha^2)$. Deletion subtracts $1$ from the same triples over $\fw^{\mathrm{post}}(x)$.
+\end{proof}
+
+\begin{lemma}[Maintenance of $\Gthree$]
+\label{lem:g3}
+Given $\prec$, $\Gthree$ is maintained in $O(\alpha^2)$ time per edge update.
+\end{lemma}
+
+\begin{proof}
+For an entry $\Gthree[u,v]$, call $\{u,v\}$ the \emph{tips} and a counted edge $\{a,b\}$ the \emph{hinge}. By~\eqref{eq:G}, each counted configuration has five edges---the hinge $\{a,b\}$ and the four hinge-to-tip edges $\{a,u\}, \{a,v\}, \{b,u\}, \{b,v\}$---with $a,b \prec u,v$, and no tip-to-tip edge is required.
+
+Consider inserting $\{p,q\}$ with $p \prec q$ into $G \setminus \{\{p,q\}\}$ (for deletion, apply the same increments with sign $-1$ after removing $\{p,q\}$ from $E$). Every newly formed configuration uses $\{p,q\}$ in one of two disjoint, exhaustive roles:
+\begin{itemize}
+\item \emph{Role 1 ($\{p,q\}$ is the hinge).} The tips $\{a,b\}$ must satisfy $a,b \in \fw(p) \cap \fw(q)$ with $a \neq b$. Since $|\fw(p) \cap \fw(q)| \le \Delta^+ = O(\alpha)$, incrementing $\Gthree[a,b]$ over all pairs inside $\fw(p) \cap \fw(q)$ takes $O(\alpha^2)$ time.
+\item \emph{Role 2 ($\{p,q\}$ is a hinge-to-tip edge).} Because hinge endpoints precede tips and $p \prec q$, $p$ must be a hinge endpoint and $q$ must be a tip. Let $w \neq p$ be the other hinge endpoint and $z \neq q$ be the other tip; we require $\{p,w\}, \{w,q\}, \{w,z\}, \{p,z\} \in E$ and $p, w \prec q, z$. Split on whether $p \prec w$ or $w \prec p$:
+  \begin{itemize}
+  \item \emph{Subcase 2a ($p \prec w$).} Then $w \in \fw(p) \cap N(q)$ with $w \prec q$, and $z \in \fw(p) \cap N(w)$ with $z \neq q$ and $w \prec z$. Enumerating all such $(w,z)$ pairs and setting $\Gthree[q,z] \mathrel{+}= 1$ takes $O(|\fw(p)|^2) = O(\alpha^2)$ time.
+  \item \emph{Subcase 2b ($w \prec p$).} Since $p \prec q$ and $p \prec z$, the condition $w \prec p$ is equivalent to $w \prec p, q, z$. Thus for each $z \in \fw(p) \setminus \{q\}$, the number of valid $w$ is precisely $\Dthree[p,q,z]$ by~\eqref{eq:D3}. Setting $\Gthree[q,z] \mathrel{+}= \Dthree[p,q,z]$ for each $z \in \fw(p) \setminus \{q\}$ takes $O(\alpha)$ time.
+  \end{itemize}
+\end{itemize}
+Note that $\Dthree[p,q,z]$ is unaffected by inserting or deleting $\{p,q\}$ (since Lemma~\ref{lem:d3} updates only triples not containing $p$), so Subcase~2b is independent of whether $\Dthree$ is updated before or after $\Gthree$. Summing both roles gives $O(\alpha^2)$ time.
+\end{proof}
+
+\begin{theorem}[$K_4$]
+\label{thm:k4}
+Given $\prec$, the number of $K_4$ subgraphs is maintained in $O(\alpha^2)$ time per edge update.
+\end{theorem}
+
+\begin{proof}
+Insert $\{x,y\}$ with $x \prec y$. Partitioning edges inside $S(x,y) = S_{\mathrm{hi}} \sqcup S_{\mathrm{lo}}$ by the number of endpoints in $S_{\mathrm{lo}}$ yields
+\begin{equation}
+\Delta\#K_4 \;=\; \underbrace{\bigl|\{\{a,b\} \in E : a,b \in S_{\mathrm{hi}}\}\bigr|}_{(\mathrm{i})}
+\;+\; \underbrace{\sum_{q \in S_{\mathrm{hi}}} \Dthree[x,y,q]}_{(\mathrm{ii})}
+\;+\; \underbrace{\Gthree[x,y]}_{(\mathrm{iii})}.
+\label{eq:dk4}
+\end{equation}
+For term~(i), $S_{\mathrm{hi}}$ is collected in $O(\alpha)$ time by scanning $\fw(x)$ and its $\binom{|S_{\mathrm{hi}}|}{2} = O(\alpha^2)$ pairs are tested for adjacency. For term~(ii), for each $q \in S_{\mathrm{hi}}$ we have $x \prec y$ and $x \prec q$, so an endpoint $u \in S_{\mathrm{lo}}$ adjacent to $q$ satisfies $u \prec x, y, q$ and $u \in N(x) \cap N(y) \cap N(q)$; the number of such $u$ is $\Dthree[x,y,q]$ by~\eqref{eq:D3}, summed in $O(\alpha)$ time. For term~(iii), edges with both endpoints in $S_{\mathrm{lo}}$ satisfy $a,b \prec x \prec y$, which is $\Gthree[x,y]$ by~\eqref{eq:G}, one $O(1)$ lookup. Combining~\eqref{eq:dk4} with Lemmas~\ref{lem:d3} and~\ref{lem:g3} gives $O(\alpha^2)$ time.
+\end{proof}
+
+Algorithms~\ref{alg:insert} and~\ref{alg:delete} give the complete, exact insertion and deletion procedures.
+
+\begin{algorithm}[t]
+\caption{Edge insertion (all six patterns and five tables)}
+\label{alg:insert}
+\begin{algorithmic}[1]
+\Procedure{Insert}{$u,v$} \Comment{$\{u,v\} \notin E$}
+  \State $(x,y) \gets (u,v)$ if $u \prec v$ else $(v,u)$
+  \State Evaluate $\Delta\tau, \Delta\#P_2, \Delta\#K_{1,3}, \Delta\#P_4, \Delta\#\mathrm{paw}, \Delta\#K_4$ on current graph; add to global counts
+  \State Update $\Gthree$, $\Dthree$, and $(\Htab, \Mtab)$ for $\{x,y\}$ with sign $+1$ \Comment{Lem.~\ref{lem:g3}, \ref{lem:d3}, \ref{lem:roles}}
+  \State $d_x \gets d_x + 1$; $d_y \gets d_y + 1$
+  \ForAll{$v_{\mathrm{e}} \in \{x,y\}$} \Comment{Propagate $+1$ over pre-insertion $\fw(v_{\mathrm{e}})$}
+    \ForAll{$a \in \fw(v_{\mathrm{e}})$} $\Ttab[a] \gets \Ttab[a] + 1$ \EndFor
+    \ForAll{unordered $\{a,b\} \subseteq \fw(v_{\mathrm{e}})$} $\Dd[a,b] \gets \Dd[a,b] + 1$ \EndFor
+  \EndFor
+  \ForAll{$w \in \fw(x)$} $\Dtab[y,w] \gets \Dtab[y,w] + 1$; $\Dd[y,w] \gets \Dd[y,w] + d_x$ \EndFor
+  \State $\Ttab[y] \gets \Ttab[y] + d_x$
+  \State Add $\{x,y\}$ to adjacency sets and add $y$ to $\fw(x)$
+  \If{$|\fw(x)| > 4c$} \Call{RestoreOrientation}{$x$} \Comment{Lem.~\ref{lem:bf} \&~\ref{lem:flip}}
+  \EndIf
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{Edge deletion (all six patterns and five tables)}
+\label{alg:delete}
+\begin{algorithmic}[1]
+\Procedure{Delete}{$u,v$} \Comment{$\{u,v\} \in E$}
+  \State $(x,y) \gets (u,v)$ if $u \prec v$ else $(v,u)$
+  \State Remove $\{x,y\}$ from adjacency sets and remove $y$ from $\fw(x)$
+  \ForAll{$w \in \fw(x)$} $\Dtab[y,w] \gets \Dtab[y,w] - 1$; $\Dd[y,w] \gets \Dd[y,w] - d_x$ \EndFor
+  \State $\Ttab[y] \gets \Ttab[y] - d_x$
+  \ForAll{$v_{\mathrm{e}} \in \{x,y\}$}
+    \ForAll{$a \in \fw(v_{\mathrm{e}})$} $\Ttab[a] \gets \Ttab[a] - 1$ \EndFor
+    \ForAll{unordered $\{a,b\} \subseteq \fw(v_{\mathrm{e}})$} $\Dd[a,b] \gets \Dd[a,b] - 1$ \EndFor
+  \EndFor
+  \State $d_x \gets d_x - 1$; $d_y \gets d_y - 1$
+  \State Update $(\Htab, \Mtab)$, $\Dthree$, and $\Gthree$ for $\{x,y\}$ with sign $-1$ \Comment{Lem.~\ref{lem:roles}, \ref{lem:d3}, \ref{lem:g3}}
+  \State Evaluate $\Delta\tau, \Delta\#P_2, \Delta\#K_{1,3}, \Delta\#P_4, \Delta\#\mathrm{paw}, \Delta\#K_4$ on resulting graph; subtract from global counts
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\section{Reorientation Repair and Proof of Main Theorem}
+\label{sec:reorient}
+
+\begin{lemma}[Consecutive Adjacent Reorientation Repair]
+\label{lem:flip}
+Suppose $\{a,b\} \in E$ with $a \prec b$, no neighbor of $a$ lies strictly between $a$ and $b$ in $\prec$, and $|\fw(a)|, |\fw(b)| \le 4c + 1 = O(\alpha)$. Moving $a$ immediately past $b$ in $\prec$ (reversing $(a,b)$ while leaving all other relative orders among adjacent pairs unchanged) is repaired in all five tables ($\Dtab, \Dd, \Gthree, \Dthree, \Ttab$) and in $\Htab$ and $\Mtab$ in $O(\alpha^2)$ time (and in $O(\alpha)$ time if $\Dd, \Dthree, \Gthree$ are omitted).
+\end{lemma}
+
+\begin{proof}
+Because no neighbor of $a$ lies strictly between $a$ and $b$, moving $a$ immediately past $b$ changes the relative order of $\{a,b\}$ and of no other adjacent pair. Moreover, for any common neighbor $w \in S(a,b)$, either $w \prec a \prec b$ or $a \prec b \prec w$; no $w \in S(a,b)$ lies between $a$ and $b$. We repair each table in turn:
+
+\begin{enumerate}
+\item \emph{$\Gthree$ (pre-reversal removal).} The only configurations in~\eqref{eq:G} lost by reversing $(a,b)$ have $a$ as a hinge endpoint and $b$ as a tip (Role~2 of Lemma~\ref{lem:g3} with $p=a, q=b$). Since no neighbor $w$ of $a$ satisfies $a \prec w \prec b$, Subcase~2a is empty. Only Subcase~2b applies: for each $z \in \fw(a) \setminus \{b\}$, set $\Gthree[b,z] \mathrel{-}= \Dthree[a,b,z]$ in $O(\alpha)$ time.
+\item \emph{$\Htab$ and $\Mtab$.} Consider any triangle $\{a,b,w\}$. If $w \prec a \prec b$, then $a$ and $b$ swap between middle and highest roles; the number of such $w$ is $\Dtab[a,b]$, so we set $\Mtab[a] \mathrel{-}= \Dtab[a,b]$, $\Htab[b] \mathrel{-}= \Dtab[a,b]$, $\Mtab[b] \mathrel{+}= \Dtab[a,b]$, $\Htab[a] \mathrel{+}= \Dtab[a,b]$ in $O(1)$ time. If $a \prec b \prec w$, then $a$ and $b$ swap between lowest and middle roles; the number of such $w$ is $k_{\mathrm{hi}} := |\fw(b) \cap N(a)|$, computed in $O(\alpha)$ time, and we set $\Mtab[b] \mathrel{-}= k_{\mathrm{hi}}$ and $\Mtab[a] \mathrel{+}= k_{\mathrm{hi}}$.
+\item \emph{$\Dtab, \Dd, \Dthree, \Ttab$.} Before reversing $(a,b)$, remove $a$'s contributions that depended on $b \in \fw(a)$: for each $v \in \fw(a) \setminus \{b\}$, set $\Dtab[b,v] \mathrel{-}= 1$ and $\Dd[b,v] \mathrel{-}= d_a$; for each unordered pair $\{q,r\} \subseteq \fw(a) \setminus \{b\}$, set $\Dthree[b,q,r] \mathrel{-}= 1$; and set $\Ttab[b] \mathrel{-}= d_a$. Now replace $b \in \fw(a)$ by $a \in \fw(b)$ and symmetrically add $b$'s new contributions: for each $v \in \fw(b) \setminus \{a\}$, set $\Dtab[a,v] \mathrel{+}= 1$ and $\Dd[a,v] \mathrel{+}= d_b$; for each unordered pair $\{q,r\} \subseteq \fw(b) \setminus \{a\}$, set $\Dthree[a,q,r] \mathrel{+}= 1$; and set $\Ttab[a] \mathrel{+}= d_b$. This costs $O(\alpha)$ for $\Dtab, \Dd, \Ttab$ and $O(\alpha^2)$ for $\Dthree$.
+\item \emph{$\Gthree$ (post-reversal addition).} After moving $a$ immediately past $b$, no neighbor $w$ of $b$ lies strictly between $b$ and $a$, so Subcase~2a of Role~2 with $p=b, q=a$ is again empty. Applying Subcase~2b, for each $z \in \fw(b) \setminus \{a\}$, set $\Gthree[a,z] \mathrel{+}= \Dthree[b,a,z]$ in $O(\alpha)$ time (using the already-updated $\Dthree$, noting that $\Dthree[b,a,z]$ counts witnesses $w \prec b,a,z$ and is unaffected by Step~3).
+\end{enumerate}
+Global subgraph counts are invariant under reorientations. Summing Steps~1--4 gives $O(\alpha^2)$ total time (and $O(\alpha)$ when $\Dd, \Dthree, \Gthree$ are omitted).
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:main-intro}]
+Run the acyclic max-order orientation of Lemma~\ref{lem:bf}. By Lemma~\ref{lem:bf}(3), $|\fw(v)| \le 4c + 1 = O(\alpha)$ holds before, during, and after every update. Per insertion or deletion, the fixed-order table updates and counting deltas take $O(\alpha^2)$ expected time by Lemmas~\ref{lem:cod}--\ref{lem:roles}, \ref{lem:d3}, \ref{lem:g3} and Theorems~\ref{thm:three}--\ref{thm:k4}. By Lemma~\ref{lem:bf}(2) and~(4), each edge reversal in a reorientation cascade satisfies the preconditions of Lemma~\ref{lem:flip}, costing $O(\alpha^2)$ expected time for table repair plus $O(\log \alpha + (\log n)/\alpha)$ for sorting and heap maintenance. Multiplying by Brodal and Fagerberg's amortized reversal counts---$O(1)$ per insertion and $O(\log n)$ per deletion---and adding their $O(1)$ / $O(\alpha + \log n)$ bookkeeping gives $O(\alpha^2 + (\log n)/\alpha)$ expected amortized time per insertion and $O(\alpha^2 \log n + (\log^2 n)/\alpha)$ expected amortized time per deletion. Space is $O(m\alpha^2)$ with zero-entry pruning and dynamic resizing.
+
+For the restricted set (three-vertex induced census, claw, and $4$-path), $\Dd, \Dthree, \Gthree, \Htab, \Mtab$ are omitted, every fixed-order operation and Lemma~\ref{lem:flip} repair takes $O(\alpha)$ time, space drops to $O(m\alpha)$, and the amortized bounds become $O(\alpha + (\log n)/\alpha)$ per insertion and $O(\alpha \log n + (\log^2 n)/\alpha)$ per deletion. Replacing hash tables by balanced binary search trees replaces $O(1)$ expected dictionary operations by $O(\log n)$ worst-case operations, making all bounds deterministic at an extra $O(\log n)$ factor.
+\end{proof}
+
+
+\section{Removing the Arboricity Promise: Adaptive Maintenance}
+\label{sec:adaptive}
+
+Theorem~\ref{thm:main-intro} assumes a fixed upper bound $c \ge a(G_t)$ is known in advance. In this section we remove that promise completely and prove Theorem~\ref{thm:adaptive}. Our construction has three self-contained components: (i) an elementary shortest-augmenting-path reference orientation proving an explicit flip budget whenever $a(G_t) \le \hat{c}$, (ii) an abort-and-double rule that detects excess arboricity without ever breaking the mid-cascade out-degree invariant, and (iii) scheduled linear-time Matula--Beck rebuilds that adapt $\hat{c}$ downward when edges are deleted.
+
+\begin{lemma}[Shortest-Augmenting-Path Reference Orientation]
+\label{lem:offline-ref}
+Let $G_0, G_1, \dots, G_L$ be a sequence of $n$-vertex graphs generated from $G_0$ by $I$ edge insertions and $D$ edge deletions such that every $G_t$ has arboricity $a(G_t) \le \hat{c}$. Given any initial orientation $O_0^*$ of $G_0$ with maximum out-degree at most $2\hat{c}$, there exists a sequence of orientations $O_0^*, O_1^*, \dots, O_L^*$ of $G_0, \dots, G_L$ such that:
+\begin{enumerate}
+\item every $O_t^*$ has maximum out-degree at most $2\hat{c}$;
+\item each edge deletion causes $0$ edge flips in $O^*$; and
+\item each edge insertion causes at most $\lfloor \log_2 n \rfloor$ edge flips in $O^*$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+We construct $O_t^*$ inductively from $O_{t-1}^*$. When an edge is deleted, removing it from $O_{t-1}^*$ only decreases out-degrees, so $O_t^*$ remains a $2\hat{c}$-orientation with $0$ flips.
+
+When an edge $\{u,v\}$ is inserted into $G_{t-1}$ to form $G_t$, orient it arbitrarily as $u \to v$. If $\mathrm{outdeg}(u) \le 2\hat{c}$, no flips are needed. Otherwise $\mathrm{outdeg}(u) = 2\hat{c} + 1$. Perform a breadth-first search from $u$ along directed edges of the current orientation, letting $R_i$ denote the set of vertices reachable from $u$ by a directed path of at most $i$ edges ($R_0 = \{u\}$). Suppose every vertex $x \in R_i$ has out-degree at least $2\hat{c}$ (with $u$ having out-degree $2\hat{c}+1$). Every edge directed out of $R_i$ has both endpoints in $R_{i+1}$, so the subgraph $G_t[R_{i+1}]$ contains at least
+\[
+\sum_{x \in R_i} \mathrm{outdeg}(x) \;\ge\; 2\hat{c}|R_i| + 1
+\]
+edges. On the other hand, because $a(G_t) \le \hat{c}$, every nonempty induced subgraph $G_t[S]$ has at most $\hat{c}(|S|-1) < \hat{c}|S|$ edges. Applying this to $S = R_{i+1}$ gives
+\[
+2\hat{c}|R_i| < 2\hat{c}|R_i| + 1 \le |E(G_t[R_{i+1}])| < \hat{c}|R_{i+1}|,
+\]
+and therefore $|R_{i+1}| > 2|R_i|$. Since $|R_0| = 1$ and $|R_\ell| \le n$, there must exist a vertex $w \in R_\ell$ with $\mathrm{outdeg}(w) \le 2\hat{c} - 1$ at depth $\ell \le \lfloor \log_2 n \rfloor$. Reversing all $\ell$ edges on a shortest directed path from $u$ to $w$ restores $\mathrm{outdeg}(u) = 2\hat{c}$, increases $\mathrm{outdeg}(w)$ to at most $2\hat{c}$, leaves all intermediate out-degrees unchanged, and performs $\ell \le \lfloor \log_2 n \rfloor$ flips.
+\end{proof}
+
+\begin{lemma}[Explicit Online Flip Budget with Threshold $6\hat{c}$]
+\label{lem:flip-budget}
+Suppose we initialize the max-order acyclic orientation of Lemma~\ref{lem:bf} on $G_0$ with an initial total order $\prec_0$ whose orientation $O_0$ has maximum out-degree at most $2\hat{c}$, and run cascades with threshold $\Delta^+ = 6\hat{c}$. Over any subsequent phase of $I$ edge insertions and $D$ edge deletions during which $a(G_t) \le \hat{c}$ holds at every step $t$:
+\begin{enumerate}
+\item every intermediate step of every cascade satisfies $|\fw(v)| \le 6\hat{c} + 1$ for all $v \in V$; and
+\item the cumulative number of online edge reversals performed in the phase is at most
+\begin{equation}
+B(I) \;:=\; 3 I \bigl(1 + \lfloor \log_2 n \rfloor\bigr).
+\label{eq:flip-budget}
+\end{equation}
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Property~(1) follows identically to Lemma~\ref{lem:bf}(3) with threshold $6\hat{c}$ in place of $4c$: popping $u = \arg\max_{\prec} Q$ ensures no $w \in \fw(u)$ is already in $Q$, so $|\fw(w)| \le 6\hat{c}$ before the move and $|\fw(w)| \le 6\hat{c} + 1$ after.
+
+For~(2), let $O_0^*, \dots, O_L^*$ be the reference $2\hat{c}$-orientation sequence of Lemma~\ref{lem:offline-ref} initialized at $O_0^* = O_0$. Define the potential $\Phi_t = |\{e \in E(G_t) : O_t(e) \ne O_t^*(e)\}| \ge 0$, where $O_t$ is our online orientation. Initially $\Phi_0 = 0$.
+\begin{itemize}
+\item Each edge insertion adds $1$ edge ($\Delta\Phi \le 1$) and induces at most $\lfloor \log_2 n \rfloor$ flips in $O^*$ ($\Delta\Phi \le \lfloor \log_2 n \rfloor$), so each insertion increases $\Phi$ by at most $1 + \lfloor \log_2 n \rfloor$.
+\item Each edge deletion removes $1$ edge and induces $0$ flips in $O^*$, so $\Delta\Phi \le 0$.
+\item Each online vertex move of $u$ reverses $d = |\fw(u)| \ge 6\hat{c} + 1$ edges. Because $\mathrm{outdeg}_{O^*}(u) \le 2\hat{c}$, at most $2\hat{c}$ of these $d$ edges agreed with $O^*$ before the move and at least $d - 2\hat{c}$ disagreed with $O^*$. Reversing all $d$ edges therefore changes $\Phi$ by
+\[
+\Delta\Phi \;\le\; 2\hat{c} - (d - 2\hat{c}) \;=\; 4\hat{c} - d \;\le\; -\frac{d}{3},
+\]
+where the last inequality uses $d \ge 6\hat{c} + 1 > 6\hat{c}$, hence $4\hat{c} < \frac{2}{3}d$.
+\end{itemize}
+Summing over all updates and all $F_{\mathrm{on}}$ online edge reversals in the phase gives
+\[
+0 \;\le\; \Phi_L \;\le\; \Phi_0 + I\bigl(1 + \lfloor \log_2 n \rfloor\bigr) - \frac{1}{3} F_{\mathrm{on}},
+\]
+whence $F_{\mathrm{on}} \le 3 I (1 + \lfloor \log_2 n \rfloor) = B(I)$.
+\end{proof}
+
+\begin{lemma}[Linear-Time Peeling and Full Rebuild]
+\label{lem:rebuild}
+Given the adjacency sets of a graph $G = (V, E)$ with $m = |E|$ edges and degeneracy $\alpha = \alpha(G)$, we can compute $\alpha$ and an acyclic ordering $\prec$ with $\max_v |\fw(v)| \le \alpha$ in $O(m)$ worst-case time, and rebuild all five tables ($\Dtab, \Dd, \Dthree, \Gthree, \Ttab$), role counters ($\Htab, \Mtab$), and all six global subgraph counts from scratch in $O(m\alpha^2)$ expected time (or $O(m\alpha)$ expected time for the restricted set omitting $\Dd, \Dthree, \Gthree, \Htab, \Mtab$).
+\end{lemma}
+
+\begin{proof}
+Let $V^+ = \{v \in V : d_v \ge 1\}$ be the set of non-isolated vertices (maintained as a doubly linked list in $O(1)$ time per edge update), so $|V^+| \le 2m$ and $\max_{v \in V^+} d_v \le m$. Running the Matula--Beck~\cite{matula1983smallest} smallest-last peeling algorithm over $V^+$ with an array of degree buckets indexed by $1, \dots, \max_{v \in V^+} d_v \le m$ runs in $O(m)$ worst-case time (independent of $n$), outputs the exact degeneracy $\alpha = \alpha(G)$, and yields a peeling order $\prec$ on $V^+$ (placing isolated vertices after $V^+$) with $|\fw(v)| \le \alpha$ for every $v \in V$.
+
+Using $\sum_{v \in V^+} |\fw(v)| = m$, we have $\sum_{v} |\fw(v)|^2 \le m\alpha$ and $\sum_{v} |\fw(v)|^3 \le m\alpha^2$. We reconstruct all tables directly from their definitions:
+\begin{itemize}
+\item For each $w \in V^+$, iterate over $u \in \fw(w)$ to add $d_w$ to $\Ttab[u]$ ($O(m)$), over unordered pairs $\{u,v\} \subseteq \fw(w)$ to add $1$ to $\Dtab[u,v]$ and $d_w$ to $\Dd[u,v]$ ($O(m\alpha)$), and over unordered triples $\{u,v,q\} \subseteq \fw(w)$ to add $1$ to $\Dthree[u,v,q]$ ($O(m\alpha^2)$).
+\item For each $a \in V^+$ and each $b \in \fw(a)$, compute $C_{ab} = \fw(a) \cap \fw(b)$ in $O(\alpha)$ expected time and increment $\Gthree[u,v]$ for all unordered pairs $\{u,v\} \subseteq C_{ab}$ ($O(\sum_a |\fw(a)|^3) = O(m\alpha^2)$).
+\item For each $a \in V^+$, test all pairs $\{b,c\} \subseteq \fw(a)$ for adjacency to count $\tau$, populate $\Htab, \Mtab$, and record $t_v$ ($O(m\alpha)$), and for each triangle $\{a,b,c\}$ test $d \in \fw(a)$ ($c \prec d$) for adjacency to $b$ and $c$ to count $\#K_4$ ($O(m\alpha^2)$).
+\item Finally, $\#P_2 = \sum_{v \in V^+} \binom{d_v}{2}$, $\#K_{1,3} = \sum_{v \in V^+} \binom{d_v}{3}$, $\#P_4 = \sum_{\{u,v\} \in E} (d_u-1)(d_v-1) - 3\tau$, and $\#\mathrm{paw} = \sum_{v \in V^+} t_v (d_v - 2)$ are computed in $O(m)$ time.
+\end{itemize}
+Omitting $\Dd, \Dthree, \Gthree, \Htab, \Mtab$ drops the total time to $O(m\alpha)$.
+\end{proof}
+
+\begin{algorithm}[t]
+\caption{Adaptive no-promise maintenance (Theorem~\ref{thm:adaptive})}
+\label{alg:adaptive}
+\begin{algorithmic}[1]
+\State Initialize $\hat{c} \gets 1$, $\Delta^+ \gets 6\hat{c}$, $I_{\mathrm{ph}} \gets 0$, $F_{\mathrm{ph}} \gets 0$, $D_{\mathrm{ep}} \gets 0$, $m_0 \gets 0$.
+\Procedure{AdaptiveInsert}{$u,v$}
+  \State Execute fixed-order insertion of $\{u,v\}$ (Lines~2--11 of Algorithm~\ref{alg:insert}); $I_{\mathrm{ph}} \gets I_{\mathrm{ph}} + 1$
+  \If{$|\fw(x)| > \Delta^+$}
+    \State Run max-$\prec$ cascade from $x$, incrementing $F_{\mathrm{ph}}$ per flip; \textbf{abort} before any vertex move that would make $F_{\mathrm{ph}} > 3 I_{\mathrm{ph}} (1 + \lfloor \log_2 n \rfloor)$
+    \If{cascade aborted} \Call{Rebuild}{$\mathrm{abort\_double}=\mathbf{true}$} \EndIf
+  \EndIf
+\EndProcedure
+\Procedure{AdaptiveDelete}{$u,v$}
+  \State Execute fixed-order deletion of $\{u,v\}$ (Algorithm~\ref{alg:delete}); $D_{\mathrm{ep}} \gets D_{\mathrm{ep}} + 1$
+  \If{$m_0 \ge 2$ and $D_{\mathrm{ep}} \ge \lfloor m_0 / 2 \rfloor$} \Call{Rebuild}{$\mathrm{abort\_double}=\mathbf{false}$} \EndIf
+\EndProcedure
+\Procedure{Rebuild}{$\mathrm{abort\_double}$}
+  \State Compute $\alpha_{\mathrm{cur}} = \alpha(G)$ and peeling order $\prec$ via Lemma~\ref{lem:rebuild}; let $p \gets 2^{\lceil \log_2 \max(1, \alpha_{\mathrm{cur}}) \rceil}$
+  \State $\hat{c} \gets \max(2\hat{c}, p)$ if $\mathrm{abort\_double}$ else $p$; $\Delta^+ \gets 6\hat{c}$
+  \State $I_{\mathrm{ph}} \gets 0$; $F_{\mathrm{ph}} \gets 0$; $D_{\mathrm{ep}} \gets 0$; $m_0 \gets |E|$
+  \State Rebuild all tables, $\Htab, \Mtab$, and all six counts from adjacency sets via Lemma~\ref{lem:rebuild}
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\begin{proof}[Proof of Theorem~\ref{thm:adaptive}]
+Run Algorithm~\ref{alg:adaptive}. Because reorientations never modify the undirected adjacency sets, aborting a cascade mid-way and invoking \textsc{Rebuild} always reconstructs exact tables and counts from the true current graph $G_t$.
+
+\emph{Validity of $\hat{c}$ bounds.}
+We claim that throughout every epoch $r$ (the interval between two consecutive scheduled rebuilds, or from initialization to the first scheduled rebuild), letting $\alpha_r = \max_{t \in \text{epoch } r} \alpha(G_t)$, every estimate $\hat{c}$ used during epoch $r$ satisfies $\hat{c} \le 2\alpha_r$. At the start of epoch $r$, $\hat{c} = 2^{\lceil \log_2 \max(1, \alpha(G_{\mathrm{start}})) \rceil} \le 2\alpha_r$ (or $\hat{c} = 1$ on an empty graph). Whenever an abort-and-double occurs at step $t$ of epoch $r$:
+\begin{enumerate}
+\item By the contrapositive of Lemma~\ref{lem:flip-budget}, since $F_{\mathrm{ph}}$ exceeded $B(I_{\mathrm{ph}})$, there was a step $s$ in the aborted phase with $a(G_s) > \hat{c}$, so $\alpha_r \ge \alpha(G_s) \ge a(G_s) > \hat{c}$, whence $2\hat{c} \le 2\alpha_r$.
+\item Likewise, $p = 2^{\lceil \log_2 \max(1, \alpha(G_t)) \rceil} \le 2\alpha(G_t) \le 2\alpha_r$.
+\end{enumerate}
+Thus $\hat{c}_{\mathrm{new}} = \max(2\hat{c}, p)$ satisfies both $\hat{c}_{\mathrm{new}} \ge 2\hat{c}$ (at least doubling on every abort) and $\hat{c}_{\mathrm{new}} \le 2\alpha_r$. Moreover, just before the single insertion that triggered an abort, every vertex had out-degree at most $6\hat{c}$, so every subgraph had average degree at most $12\hat{c}$, hence $\alpha(G_t) \le 12\hat{c} + 1 = O(\hat{c})$. Similarly, at the end of a phase ending in a scheduled rebuild, $\Delta^+ \le 6\hat{c}$ gives $\alpha(G_t) \le 12\hat{c} = O(\hat{c})$.
+
+\emph{Amortized work in a completed epoch $r$.}
+Partition epoch $r$ (starting with $m_{r,0}$ edges, containing $I_r$ insertions and $D_r$ deletions) into phases $j = 0, 1, \dots, K$ separated by abort-and-double rebuilds, with estimates $\hat{c}_0 < \hat{c}_1 < \dots < \hat{c}_K \le 2\alpha_r$ satisfying $\hat{c}_{j+1} \ge 2\hat{c}_j$. Let $I_{r,j}$ and $D_{r,j}$ be the insertions and deletions in phase $j$.
+\begin{itemize}
+\item \emph{Fixed-order updates:} Each insertion or deletion in phase $j$ costs $O(\hat{c}_j^2) = O(\alpha_r^2)$ expected time, totaling $O((I_r + D_r)\alpha_r^2)$.
+\item \emph{Reorientation cascades:} By the abort condition, phase $j$ performs at most $3 I_{r,j}(1 + \lfloor \log_2 n \rfloor)$ edge reversals. By Lemmas~\ref{lem:flip} and~\ref{lem:flip-budget}(1), each reversal repairs all tables in $O(\hat{c}_j^2)$ expected time plus $O(\log \hat{c}_j + (\log n)/\hat{c}_j)$ sorting and heap overhead. Multiplying gives
+\[
+O\!\left(I_{r,j} \log n \cdot \left(\hat{c}_j^2 + \frac{\log n}{\hat{c}_j}\right)\right) \;=\; O\!\left(I_{r,j} \bigl(\alpha_r^2 \log n + \log^2 n\bigr)\right),
+\]
+which sums over $j$ to $O\bigl(I_r (\alpha_r^2 \log n + \log^2 n)\bigr)$.
+\item \emph{Rebuild costs:} At the end of phase $j$, the graph has $m_{\mathrm{end},j} \le m_{r,0} + I_r$ edges and degeneracy $O(\hat{c}_j)$, so Lemma~\ref{lem:rebuild} rebuilds in $O((m_{r,0} + I_r)\hat{c}_j^2)$ expected time. Because $\hat{c}_{j+1} \ge 2\hat{c}_j$ and $\hat{c}_K \le 2\alpha_r$, summing over all $j = 0, \dots, K$ yields a geometric series:
+\[
+\sum_{j=0}^{K} O\!\left((m_{r,0} + I_r)\hat{c}_j^2\right) \;=\; O\!\left((m_{r,0} + I_r)\alpha_r^2\right).
+\]
+If epoch $r$ ends in a scheduled rebuild, then $D_r \ge \lfloor m_{r,0} / 2 \rfloor = \Omega(m_{r,0})$ (when $m_{r,0} \ge 2$, and $m_{r,0} \le 1$ is $O(1)$), so $O(m_{r,0}\alpha_r^2) = O(D_r \alpha_r^2)$.
+\end{itemize}
+Combining all three terms, the total expected work in any completed epoch $r$ is
+\[
+O\!\left(I_r \bigl(\alpha_r^2 \log n + \log^2 n\bigr) + D_r \alpha_r^2\right).
+\]
+Finally, for the single unfinished (last) epoch $r^*$ starting with $m_{r^*,0}$ edges from an initially empty graph, every edge present at the start of epoch $r^*$ was inserted earlier in the stream, so $m_{r^*,0} \le I$ and $O(m_{r^*,0} \alpha_{r^*}^2) \le O(I \alpha_{\max}^2)$. Summing over all completed epochs and epoch $r^*$ yields total expected time $O\bigl(I(\alpha_{\max}^2 \log n + \log^2 n) + D \alpha_{\max}^2\bigr)$. Space at step $t$ is $O(m_t \hat{c}_t^2)$ with zero-entry pruning. Omitting $\Dd, \Dthree, \Gthree, \Htab, \Mtab$ replaces every $\alpha_r^2, \alpha_{\max}^2, \hat{c}_t^2$ by $\alpha_r, \alpha_{\max}, \hat{c}_t$, and replacing hash tables by balanced binary search trees yields deterministic bounds at an $O(\log n)$ factor.
+\end{proof}
+
+\section{Conditional Lower Bounds and the $C_4$/Diamond Bottleneck}
+\label{sec:lb}
+
+We now prove Theorems~\ref{thm:omv-lb} and~\ref{thm:k4-lb}, showing that our upper bounds for triangles, $P_4$, and $K_4$ are near-optimal across the polynomial degeneracy spectrum, and we isolate the exact acyclic-orientation motif that separates $C_4$ and the diamond from the six tractable patterns.
+
+\subsection{OMv Lower Bounds Parameterized by Degeneracy (Proof of Theorem~\ref{thm:omv-lb})}
+
+Recall the $\gamma$-OuMv problem of Henzinger et al.~\cite[Theorem~2.7]{henzinger2015unifying}: for a fixed constant $\gamma \in (0, 1]$, given parameters $n_1 = n_3 = N$ and $n_2 = \lfloor N^\gamma \rfloor$, an algorithm first preprocesses a Boolean matrix $M \in \{0,1\}^{n_1 \times n_2}$ in polynomial time, and then receives $n_3$ online pairs $(u^{(r)}, v^{(r)}) \in \{0,1\}^{n_1} \times \{0,1\}^{n_2}$ one by one, outputting the Boolean product $(u^{(r)})^\top M v^{(r)}$ before seeing $(u^{(r+1)}, v^{(r+1)})$. Under the OMv conjecture, for every constant $\gamma \in (0, 1]$ and every constant $\delta > 0$, no algorithm (even randomized with error probability at most $1/3$) solves $\gamma$-OuMv in total online time $O((n_1 n_2 n_3)^{1-\delta}) = O(N^{2+\gamma - (2+\gamma)\delta})$.
+
+\begin{proof}[Proof of Theorem~\ref{thm:omv-lb}]
+Fix any constant $\gamma \in (0, 1]$ and $\varepsilon > 0$. Given a $\gamma$-OuMv instance $(M, \{(u^{(r)}, v^{(r)})\}_{r=1}^N)$ with $n_1 = n_3 = N$ and $n_2 = \alpha_0 := \lfloor N^\gamma \rfloor$, construct the bipartite graph $B = (L \cup R, E_M)$ with $|L| = N$, $|R| = \alpha_0$, and $\{i, j\} \in E_M \iff M_{i,j} = 1$. Every vertex in $L$ has degree at most $|R| = \alpha_0$, and removing $L$ leaves the independent set $R$; hence $\alpha(B) \le \alpha_0$. We maintain a dynamic graph $G$ obtained by adding at most three auxiliary query vertices to $B$, so $n = |V(G)| = N + \alpha_0 + O(1) = \Theta(N)$ and $\alpha_0 = \Theta(n^\gamma)$.
+
+In each reduction below, preprocessing inserts the at most $N\alpha_0$ edges of $B$ into the dynamic algorithm (polynomial time), and each online query $(u, v)$ performs $O(N + \alpha_0) = O(N)$ edge insertions/deletions and $O(1)$ queries on $G$, restoring $G$ to $B$ afterward. Over all $N$ queries, the online phase performs $O(N^2)$ updates and $O(N)$ queries. If the dynamic algorithm had amortized update time $O(\alpha^{1-\varepsilon})$ and query time $O(n\alpha^{1-\varepsilon})$ on graphs of degeneracy $\alpha = \alpha_0 + O(1) = \Theta(N^\gamma)$, the total online time would be
+\[
+O\!\left(N^2 \cdot \alpha^{1-\varepsilon} + N \cdot N\alpha^{1-\varepsilon}\right) \;=\; O\!\left(N^{2 + \gamma - \gamma\varepsilon}\right),
+\]
+contradicting the $\gamma$-OuMv lower bound with $\delta = \frac{\gamma\varepsilon}{2+\gamma} > 0$. It remains to specify the gadget for each pattern and verify that $\alpha(G) \le \alpha_0 + 2$ throughout:
+\begin{enumerate}
+\item \emph{Triangle ($\tau$, detection, or $t_v$).} Add one vertex $s$. For query $(u,v)$, insert edges $\{s, i\}$ for all $i \in L$ with $u_i = 1$ and $\{s, j\}$ for all $j \in R$ with $v_j = 1$. Peeling $L$ first (each $i \in L$ has degree at most $\alpha_0 + 1$) leaves a star centered at $s$, so $\alpha(G) \le \alpha_0 + 1$. Because $B$ is bipartite, every triangle in $G$ has the form $\{s, i, j\}$ with $u_i = v_j = M_{i,j} = 1$. Thus $\tau = t_s = \sum_{i,j} u_i M_{i,j} v_j$, which is positive if and only if $u^\top M v = 1$.
+\item \emph{Paw (count or detection).} Start from the triangle gadget and permanently attach one pendant leaf $p$ to $s$ via edge $\{s, p\}$. Peeling $p$ (degree $1$) then $L$ gives $\alpha(G) \le \alpha_0 + 1$. Every triangle $\{s,i,j\}$ extends via $\{s,p\}$ to a paw, and if $u^\top M v = 0$ then $G$ is triangle-free and hence paw-free. Thus $\#\mathrm{paw} > 0 \iff u^\top M v = 1$.
+\item \emph{$4$-clique $K_4$ (count or detection).} Add two vertices $s_1, s_2$ joined by a permanent edge $\{s_1, s_2\}$. For query $(u,v)$, connect both $s_1$ and $s_2$ to $\{i \in L : u_i = 1\}$ and $\{j \in R : v_j = 1\}$. Peeling $L$ (degrees $\le \alpha_0 + 2$) then $R$ (degrees $\le 2$) then $\{s_1, s_2\}$ gives $\alpha(G) \le \alpha_0 + 2$. Since $B$ is bipartite, no $K_4$ can contain three vertices of $B$, so every $K_4$ consists of $\{s_1, s_2, i, j\}$ with $u_i = v_j = M_{i,j} = 1$. Thus $\#K_4 = \sum_{i,j} u_i M_{i,j} v_j$.
+\item \emph{Diamond (count or detection).} Use the same two vertices $s_1, s_2$ connected to $u$ and $v$, but \emph{omit} the edge $\{s_1, s_2\}$. Degeneracy remains at most $\alpha_0 + 2$. If $u^\top M v = 0$, $G$ contains no triangles and hence no diamonds; if $u_i = v_j = M_{i,j} = 1$, then $\{s_1, s_2, i, j\}$ forms a diamond sharing edge $\{i,j\}$. Thus $\#\mathrm{diamond} > 0 \iff u^\top M v = 1$.
+\item \emph{$4$-cycle $C_4$ (count).} Add two vertices $s_L, s_R$. For query $(u,v)$, insert edges $\{s_L, i\}$ ($u_i = 1$) and $\{s_R, j\}$ ($v_j = 1$), query $C_{\mathrm{pre}} = \#C_4$, then insert the single edge $\{s_L, s_R\}$ and query $C_{\mathrm{post}} = \#C_4$. Peeling $L$ (degrees $\le \alpha_0 + 1$) leaves a bipartite graph of max degree $\le 2$ on $R$ plus $\{s_L, s_R\}$, so $\alpha(G) \le \alpha_0 + 2$. Because $N(s_L) \setminus \{s_R\} \subseteq L$ and $N(s_R) \setminus \{s_L\} \subseteq R$, every $C_4$ containing $\{s_L, s_R\}$ has the form $(s_L, i, j, s_R)$ with $u_i = v_j = M_{i,j} = 1$. Hence $C_{\mathrm{post}} - C_{\mathrm{pre}} = \sum_{i,j} u_i M_{i,j} v_j$.
+\item \emph{$4$-path $P_4$ (count).} Add two vertices $s_L, s_R$ with no edge between them. For query $(u,v)$: query $A_0 = \#P_4(B)$; insert $\{s_L, i\}$ ($u_i = 1$) and query $A_L = \#P_4 - A_0$; insert $\{s_R, j\}$ ($v_j = 1$) and query $A_{LR} = \#P_4 - A_0$; delete $\{s_L, i\}$ ($u_i = 1$) and query $A_R = \#P_4 - A_0$; finally delete $\{s_R, j\}$ ($v_j = 1$). Degeneracy never exceeds $\alpha_0 + 1$. By inclusion--exclusion, $A_{LR} - A_L - A_R$ counts the exact number of $3$-edge paths containing both $s_L$ and $s_R$. Since $s_L$ is adjacent only to $L$, $s_R$ only to $R$, and $\{s_L, s_R\} \notin E$, every such $P_4$ has the form $s_L - i - j - s_R$ with $u_i = v_j = M_{i,j} = 1$, giving $A_{LR} - A_L - A_R = \sum_{i,j} u_i M_{i,j} v_j$.
+\end{enumerate}
+In all six cases, the query output determines $u^\top M v$, completing the proof.
+\end{proof}
+
+\subsection{Combinatorial $4$-Clique Lower Bound for $K_4$ (Proof of Theorem~\ref{thm:k4-lb})}
+
+The Combinatorial $4$-Clique Hypothesis~\cite{abboud2015if,lincoln2018tight} states that for every constant $\varepsilon > 0$, no combinatorial algorithm can detect whether an $N$-vertex graph contains a $4$-clique in $O(N^{4-\varepsilon})$ time.
+
+\begin{proof}[Proof of Theorem~\ref{thm:k4-lb}]
+Fix $\gamma \in (1/4, 1]$ and $\varepsilon > 0$, and let $H$ be an $N$-vertex instance of $4$-Clique. Choose $n = \lceil N^{1/\gamma} \rceil$, so $N = \Theta(n^\gamma)$, and pad $H$ with $n - N$ isolated vertices. Starting from the empty $n$-vertex graph, insert all $m \le \binom{N}{2} < N^2$ edges of $H$ one by one into the dynamic algorithm, then issue one query for whether $\#K_4 > 0$. Throughout the stream, all non-isolated vertices lie in $V(H)$ of size $N$, so the degeneracy never exceeds $\alpha := N - 1 = \Theta(n^\gamma)$.
+
+If the dynamic algorithm runs in $O(n)$ initialization, $O(\alpha^{2-\varepsilon})$ amortized insertion time, and $O(\alpha^{4-\varepsilon})$ query time, the total time to decide $4$-Clique on $H$ is
+\[
+O\!\left(n + N^2 \cdot N^{2-\varepsilon} + N^{4-\varepsilon}\right) \;=\; O\!\left(N^{1/\gamma} + N^{4-\varepsilon}\right).
+\]
+Since $\gamma > 1/4$, we have $1/\gamma < 4$, so choosing $\varepsilon' = \min(\varepsilon, 4 - 1/\gamma) > 0$ yields an $O(N^{4-\varepsilon'})$ combinatorial algorithm for $4$-Clique, contradicting the Combinatorial $4$-Clique Hypothesis. If initialization of the empty graph takes $O(1)$ time (touching only non-isolated vertices), the $n = N^{1/\gamma}$ term vanishes and the bound holds for every $\gamma \in (0, 1]$.
+\end{proof}
+
+\subsection{The Acyclic-Orientation Bottleneck for $C_4$ and the Diamond}
+
+All six connected four-vertex graphs are now accounted for except $C_4$ and the diamond. Writing $S = S(x,y)$ for the common neighborhood of an inserted edge $\{x,y\}$ and $t_e = \cod(e)$, we have $\#\mathrm{diamond} = \sum_{e \in E} \binom{t_e}{2}$ and thus
+\begin{equation}
+\Delta\#\mathrm{diamond} \;=\; \binom{\cod(x,y)}{2} + \sum_{w \in S(x,y)} \bigl(\cod(x,w) + \cod(y,w)\bigr),
+\label{eq:dia}
+\end{equation}
+while for $C_4$,
+\begin{equation}
+\Delta\#C_4 \;=\; \sum_{a \in N(x) \setminus \{y\}} \bigl(\cod(a, y) - \mathbf{1}[a \in N(y)]\bigr).
+\label{eq:c4}
+\end{equation}
+The following proposition pinpoints why $C_4$ and the diamond resist our acyclic-orientation tabulation.
+
+\begin{proposition}[Acyclic-Orientation Decomposition of $C_4$]
+\label{prop:c4-orient}
+Under an acyclic orientation $\prec$ of maximum out-degree $O(\alpha)$, every $4$-cycle $C_4$ is isomorphic to one of three acyclic orientations:
+\begin{enumerate}
+\item \emph{Alternating ($2$ sources, $2$ sinks):} $a \to x \leftarrow b \to y \leftarrow a$;
+\item \emph{Symmetric diamond-like ($1$ source, $1$ sink, two $2$-paths):} $a \to b \to d$ and $a \to c \to d$;
+\item \emph{Asymmetric ($1$ source, $1$ sink, $3$-path plus chord):} $a \to b \to c \to d$ and $a \to d$.
+\end{enumerate}
+The count of Type~(1) oriented $4$-cycles is maintained in $O(\alpha)$ time per fixed-order edge update (and $O(\alpha)$ per consecutive adjacent flip) using $\Dtab$ alone. In contrast, maintaining either Type~(2) or Type~(3) requires answering queries over directed $3$-paths $b \leftarrow a \to c \to d$ (or $d \leftarrow a \to b \to c$), where inserting the single edge $c \to d$ can create $\Theta(n)$ new directed paths ending at $d$ even in graphs of degeneracy $\alpha = 2$.
+\end{proposition}
+
+\begin{proof}
+Because $\prec$ is acyclic, any $C_4$ has at least one source and one sink, leaving only the three orientations~(1)--(3) up to isomorphism. For Type~(1), the two sinks $\{x,y\}$ satisfy $a, b \prec x, y$ with $a, b \in S_{\mathrm{lo}}(x,y)$, so the exact number of Type~(1) $4$-cycles with sinks $\{x,y\}$ is $\binom{\Dtab[x,y]}{2}$. Since inserting, deleting, or flipping an edge modifies $\Dtab[x,y]$ for at most $O(\alpha)$ pairs $\{x,y\}$ (Lemmas~\ref{lem:dw} and~\ref{lem:flip}), maintaining $\sum_{\{x,y\}} \binom{\Dtab[x,y]}{2}$ takes $O(\alpha)$ time per update.
+
+For Type~(2), inserting the edge $b \to d$ creates one Type~(2) $C_4$ for every directed $3$-path $b \leftarrow a \to c \to d$. Consider a graph consisting of $n - 3$ vertices $a_1, \dots, a_{n-3}$ each adjacent to a fixed vertex $c$ and to a distinct vertex $b_i$ (all with $a_i \prec b_i, c \prec d$). Every subgraph has minimum degree at most $2$, so $\alpha = 2$. Yet inserting the single edge $c \to d$ creates $n - 3 = \Theta(n)$ new paths $b_i \leftarrow a_i \to c \to d$ for $n - 3$ distinct pairs $(b_i, d)$, so any table indexed by $(b, d)$ must perform $\Omega(n)$ updates on a single edge insertion. The same construction applies to Type~(3) (inserting $c \to d$ with $a_i \prec b_i \prec c \prec d$ and $a_i \to d$). Adding the chord $\{b,c\}$ to Type~(2) produces the exact same bottleneck for~\eqref{eq:dia}, where summing $\cod(x,w)$ over $w \in S_{\mathrm{lo}}(x,y)$ encounters $|S_{\mathrm{lo}}(x,y)| = \Theta(n)$ even at $\alpha = 2$.
+\end{proof}
+
+\begin{remark}[Worst-Case vs.\ Amortized Bounds]
+In both Theorems~\ref{thm:main-intro} and~\ref{thm:adaptive}, every global count query is $O(1)$ \emph{worst-case}, every per-vertex $t_v$ query is $O(\alpha^2)$ (or $O(\hat{c}_t^2)$) \emph{worst-case}, and every fixed-order edge update is $O(\alpha^2)$ worst-case expected (or $O(\alpha^2 \log n)$ deterministic worst-case with balanced binary search trees). Amortization arises solely from reorientation cascades (and adaptive rebuilds in Theorem~\ref{thm:adaptive}). Achieving worst-case $O(\mathrm{poly}(\alpha))$ updates without a promise would require an explicitly acyclic dynamic $O(\alpha)$-orientation with $O(\mathrm{poly}(\alpha))$ worst-case flips per update and bounded intermediate out-degrees, which remains open.
+\end{remark}
+\section{Empirical Evaluation}
+\label{sec:experiments}
+
+We summarize an empirical evaluation of our framework across $21$ undirected real-world networks from SNAP~\cite{leskovec2014snap} ($m$ from $1.4 \times 10^4$ to $4.3 \times 10^6$; directed graphs symmetrized, self-loops/duplicates/isolates removed), together with exhaustive brute-force verification. C++17 benchmarks (\texttt{g++ -O2 -march=native}, open-addressing $64$-bit hash tables) were executed single-threaded on NCSA Delta (AMD EPYC 7763, $256$\,GB RAM). To be transparent about scope: the query-latency and update-stream benchmarks (Experiments~2 and~3) compare the $\Dtab$ codegree primitive (Lemma~\ref{lem:cod}) against the $h$-partition structure of~\cite{eppstein2012hindex} and a naive neighborhood scan, while Experiment~1 verifies all six counts and all five tables (including paw and $K_4$).
+
+\paragraph{Parameter gap ($h$ vs.\ $\alpha$)}
+Table~\ref{tab:corpus} and Figure~\ref{fig:ha} report $\alpha$, $h$, and $h/\alpha$ across the $21$ networks (computed via Matula--Beck peeling~\cite{matula1983smallest}). The ratio $h/\alpha$ has median $4.53$ and reaches $16.17$ on \texttt{com-Amazon} ($\alpha = 6, h = 97$); squared, $h^2/\alpha^2$ has median $20.6$ and maximum $261.4$. The largest gaps appear on the largest sparse web and product graphs.
+
+\begin{table}
+\caption{The $21$ SNAP networks sorted by $m$, with degeneracy $\alpha$, $h$-index $h$, and theoretical improvement factors $h/\alpha$ and $h^2/\alpha^2$.}
+\label{tab:corpus}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Graph & $n$ & $m$ & $\alpha$ & $h$ & $h/\alpha$ & $h^2/\alpha^2$ \\
+\midrule
+ca-GrQc            &     5{,}241 &    14{,}484 &  43 &  45 &  1.05 &    1.1 \\
+ca-HepTh           &     9{,}875 &    25{,}973 &  31 &  38 &  1.23 &    1.5 \\
+p2p-Gnutella04     &    10{,}876 &    39{,}994 &   7 &  42 &  6.00 &   36.0 \\
+facebook-combined  &     4{,}039 &    88{,}234 & 115 & 164 &  1.43 &    2.0 \\
+ca-CondMat         &    23{,}133 &    93{,}439 &  25 &  76 &  3.04 &    9.2 \\
+wiki-Vote          &     7{,}115 &   100{,}762 &  53 & 186 &  3.51 &   12.3 \\
+ca-HepPh           &    12{,}006 &   118{,}489 & 238 & 238 &  1.00 &    1.0 \\
+p2p-Gnutella31     &    62{,}586 &   147{,}892 &   6 &  41 &  6.83 &   46.7 \\
+email-Enron        &    36{,}692 &   183{,}831 &  43 & 195 &  4.53 &   20.6 \\
+ca-AstroPh         &    18{,}771 &   198{,}050 &  56 & 150 &  2.68 &    7.2 \\
+loc-Brightkite     &    58{,}228 &   214{,}078 &  52 & 161 &  3.10 &    9.6 \\
+cit-HepTh          &    27{,}769 &   352{,}285 &  37 & 192 &  5.19 &   26.9 \\
+email-EuAll        &   265{,}009 &   364{,}481 &  37 & 322 &  8.70 &   75.7 \\
+soc-Epinions1      &    75{,}879 &   405{,}740 &  67 & 297 &  4.43 &   19.7 \\
+cit-HepPh          &    34{,}546 &   420{,}877 &  30 & 179 &  5.97 &   35.6 \\
+soc-Slashdot0811   &    77{,}360 &   469{,}180 &  54 & 269 &  4.98 &   24.8 \\
+com-Amazon         &   334{,}863 &   925{,}872 &   6 &  97 & 16.17 &  261.4 \\
+loc-Gowalla        &   196{,}591 &   950{,}327 &  51 & 275 &  5.39 &   29.1 \\
+com-DBLP           &   317{,}080 & 1{,}049{,}866 & 113 & 137 &  1.21 &    1.5 \\
+com-Youtube        & 1{,}134{,}890 & 2{,}987{,}624 &  51 & 547 & 10.73 &  115.0 \\
+web-Google         &   875{,}713 & 4{,}322{,}051 &  44 & 419 &  9.52 &   90.7 \\
+\midrule
+Median             &             &             &     &     &  4.53 &   20.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.72\linewidth, height=0.44\linewidth,
+  xmode=log, ymode=log,
+  xlabel={Edges $m$}, ylabel={$h/\alpha$},
+  xmin=1e4, xmax=6e6, ymin=0.8, ymax=25,
+  ytick={1,2,5,10,20}, yticklabels={1,2,5,10,20},
+  grid=major, grid style={gray!25},
+  mark size=2.4pt
+]
+\addplot[only marks, mark=*, mark options={fill=black}] coordinates {
+(14484,1.05) (25973,1.23) (39994,6.00) (88234,1.43) (93439,3.04)
+(100762,3.51) (118489,1.00) (147892,6.83) (183831,4.53) (198050,2.68)
+(214078,3.10) (352285,5.19) (364481,8.70) (405740,4.43) (420877,5.97)
+(469180,4.98) (925872,16.17) (950327,5.39) (1049866,1.21)
+(2987624,10.73) (4322051,9.52)
+};
+\addplot[dashed, line width=1.0pt, domain=1e4:6e6, samples=2] {1};
+\end{axis}
+\end{tikzpicture}
+\caption{Ratio $h/\alpha$ versus edge count $m$ across the $21$ SNAP networks (log--log scale). Dashed line marks $h = \alpha$.}
+\label{fig:ha}
+\end{figure}
+
+\paragraph{Brute-force correctness verification}
+Every update and reorientation rule was checked against an independent brute-force evaluator across $3{,}318$ C++ configurations totaling $7{,}447{,}923$ operations ($2{,}384{,}959$ insertions, $2{,}290{,}216$ deletions, $2{,}772{,}748$ reorientations) with zero mismatches on triangle, paw, and $K_4$ counts, all table entries, and per-vertex triangle roles. In addition, an independent Python reference implementation verified both the promise-model structure (Algorithms~\ref{alg:insert}--\ref{alg:delete} and Lemma~\ref{lem:bf}, $13{,}530$ random updates plus $45$ adversarial reversed-$k$-tree instances) and the no-promise adaptive structure (Algorithm~\ref{alg:adaptive}, including upward abort-and-double rebuilds on $K_{16}$ and downward scheduled epoch rebuilds back to trees, totaling $3{,}855$ operations, $2{,}813$ flips, $2$ abort-rebuilds, and $11$ scheduled rebuilds in the automated test suite) against full brute-force recomputation of all six counts, all five tables ($\Dtab, \Dd, \Gthree, \Dthree, \Ttab$), and all $t_v$, recording zero mismatches and confirming $|\fw(v)| \le \Delta^+ + 1$ at every intermediate cascade step.
+
+\paragraph{Codegree query latency, updates, and reorientation rate}
+On $18$ of the $21$ networks, $99$th-percentile codegree latency on high-degree pairs (hub workload; cross-checked for $0$ mismatches over $2 \times 10^4$ pairs per graph) improves by a median of $3.15\times$ (max $7.12\times$ on \texttt{web-Google}) over the $h$-partition structure~\cite{eppstein2012hindex} and $3.63\times$ (max $60.7\times$, $761$\,ns vs.\ $46.2\,\mu$s) over naive scanning (Figure~\ref{fig:hub}). On mixed insert/delete streams across all $21$ networks, the $\Dtab$ structure is faster than $h$-partition by a median of $2.01\times$ on insertions and $4.05\times$ on deletions (max $10.10\times$ on \texttt{email-EuAll}). Sweeping $\Delta^+$ over $\{2\alpha, \alpha, 0.75\alpha, 0.5\alpha, 0.35\alpha\}$ yields $0$ reorientations at $\Delta^+ = 2\alpha$ and at most $0.0015$ per insertion (build), $0$ in steady state, and $0$ on deletions at $\Delta^+ = \alpha$ (with search failures appearing only below $\alpha$).
+
+\begin{figure}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.72\linewidth, height=0.44\linewidth,
+  xmode=log, ymode=log,
+  xlabel={Edges $m$}, ylabel={$99$th pct.\ latency (ns)},
+  xmin=1e4, xmax=6e6, ymin=100, ymax=1e5,
+  grid=major, grid style={gray!25},
+  legend pos=north west, legend cell align=left,
+  mark size=2.4pt
+]
+\addplot[only marks, mark=square, mark options={draw=black}] coordinates {
+(14484,431) (25973,541) (39994,521) (88234,2255) (93439,1202) (100762,5511)
+(118489,3647) (147892,411) (183831,7444) (198050,3346) (214078,4228)
+(352285,5771) (364481,13516) (405740,10470) (420877,4609) (469180,9759)
+(950327,14789) (4322051,46229)
+};
+\addlegendentry{naive}
+\addplot[only marks, mark=triangle, mark options={draw=black}, mark size=3.0pt] coordinates {
+(14484,831) (25973,441) (39994,361) (88234,3918) (93439,1092) (100762,4930)
+(118489,4979) (147892,391) (183831,4559) (198050,3286) (214078,3567)
+(352285,3908) (364481,7334) (405740,7485) (420877,3337) (469180,6533)
+(950327,7434) (4322051,5420)
+};
+\addlegendentry{$h$-partition}
+\addplot[only marks, mark=*, mark options={fill=black}] coordinates {
+(14484,752) (25973,310) (39994,220) (88234,2015) (93439,391) (100762,1523)
+(118489,3787) (147892,190) (183831,1142) (198050,1112) (214078,1162)
+(352285,932) (364481,1112) (405740,2004) (420877,902) (469180,1563)
+(950327,1884) (4322051,761)
+};
+\addlegendentry{$\Dtab$ query}
+\end{axis}
+\end{tikzpicture}
+\caption{$99$th-percentile codegree query latency on high-degree pairs across $18$ SNAP networks.}
+\label{fig:hub}
+\end{figure}
+
+\paragraph{Fan-out of $S(x,y)$ and practical impact on $C_4$/diamond}
+Table~\ref{tab:fanout} measures $\cod(x,y)$ and $\sum_{w \in S(x,y)} d_w$ across full random-order insertion sequences under a fixed degeneracy order. While the forward-scan part never exceeds $0.99\alpha$, the $\Dtab[x,y]$ part reaches $46.48\alpha$ (and $\sum_{w \in S(x,y)} d_w$ reaches $608.02\alpha$) on \texttt{web-Google}, confirming that the unbounded back-neighborhood $S_{\mathrm{lo}}$ occurs in real data. Yet the tail is rare: only a median of $0.25\%$ of insertions have $\cod(x,y) > \alpha$, and total codegree over the entire stream has median $0.070\,m\alpha$ (max $0.159\,m\alpha$), meaning output-sensitive evaluation of~\eqref{eq:dia} is fast in practice even though its worst-case complexity remains open.
+
+\begin{table}
+\caption{Normalized fan-out per insertion across the $21$ SNAP networks: median (extreme) over graphs.}
+\label{tab:fanout}
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Quantity & Mean$/\alpha$ & $99$th pct.$/\alpha$ & Max$/\alpha$ & Total$/(m\alpha)$ \\
+\midrule
+$\cod(x,y)$                             & $0.070$ $(0.159)$ & $0.71$ $(1.10)$  & $4.31$  $(46.57)$  & $0.070$ $(0.159)$ \\
+\quad forward-scan part                 & $0.047$ $(0.106)$ & $0.39$ $(0.73)$  & $0.94$  $(0.99)$   & --- \\
+\quad $\Dtab[x,y]$ part                 & $0.023$ $(0.053)$ & $0.36$ $(0.67)$  & $4.31$  $(46.48)$  & --- \\
+$\sum_{w \in S(x,y)} d_w$               & $1.85$  $(14.48)$ & $11.83$ $(177.00)$ & $34.48$ $(608.02)$ & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\paragraph{Reproducible adaptive benchmark (Theorem~\ref{thm:adaptive}).}
+To evaluate Algorithm~\ref{alg:adaptive} end-to-end without any advance arboricity promise (maintaining all six patterns including paw and $K_4$ plus $t_v$), Table~\ref{tab:adaptive-snap} reports single-threaded Python reference timings on five SNAP networks spanning $\alpha \in [10, 43]$. Each graph is built from empty by random-order edge insertions, followed by $2{,}000$ steady-state deletions and $2{,}000$ re-insertions. Across all five networks, the adaptive structure triggers only a single abort-and-double rebuild during the entire build and sustains $42.7$--$198.8\,\mu$s per steady-state dynamic update in pure Python while maintaining exact counts of all six patterns.
+
+\begin{table}[t]
+\centering
+\caption{End-to-end measurements of the no-promise adaptive structure (Algorithm~\ref{alg:adaptive}, all six patterns plus $t_v$, pure Python reference implementation) on five SNAP graphs: build mean ($\mu$s/ins.), steady-state delete and re-insert mean ($\mu$s/op over $2{,}000$ updates), final $\hat{c}$, abort-rebuilds, and exact $\#K_4$.}
+\label{tab:adaptive-snap}
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Graph & $n$ & $m$ & $\alpha$ & $\hat{c}$ & Build ($\mu$s) & Ins.\ ($\mu$s) & Del.\ ($\mu$s) & Aborts & $\#K_4$ \\
+\midrule
+\texttt{p2p-Gnutella08} &  6{,}301 & 20{,}777 & 10 &  8 & 289.3 &  42.7 &  39.7 & 1 &      175 \\
+\texttt{as20000102}     &  6{,}474 & 12{,}572 & 12 &  8 & 259.3 &  59.9 &  57.2 & 1 &   5{,}636 \\
+\texttt{oregon1\_010331}& 10{,}670 & 22{,}002 & 17 &  8 & 276.6 & 167.6 & 156.7 & 1 &  26{,}610 \\
+\texttt{ca-HepTh}       &  9{,}875 & 25{,}973 & 31 &  8 & 153.9 &  92.8 &  75.7 & 1 &  65{,}592 \\
+\texttt{ca-GrQc}        &  5{,}241 & 14{,}484 & 43 & 64 & 151.3 & 116.0 & 198.8 & 1 & 329{,}297 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have shown that six connected subgraph counts---the triangle, the $2$-path, the claw, the $4$-path, the paw, and $K_4$---together with on-demand per-vertex triangle counts can be maintained dynamically in time parameterized by the degeneracy $\alpha$ rather than the $h$-index, both in the Brodal--Fagerberg promise model (Theorem~\ref{thm:main-intro}) and without any advance arboricity promise via an adaptive abort-and-double and epoch-rebuilding scheme (Theorem~\ref{thm:adaptive}). Our conditional lower bounds (Theorems~\ref{thm:omv-lb} and~\ref{thm:k4-lb}) show that the resulting $\tilde{O}(\alpha)$ bounds for triangles and $P_4$ and $\tilde{O}(\alpha^2)$ bound for $K_4$ are tight up to subpolynomial and polylogarithmic factors across the polynomial degeneracy spectrum.
+
+Three open problems remain: (1) settling whether $C_4$ and the diamond (and hence all induced four-vertex counts) admit $O(\mathrm{poly}(\alpha))$ dynamic maintenance, or proving a stronger conditional lower bound; (2) narrowing the exponent gap between $\alpha^{1-o(1)}$ and $\tilde{O}(\alpha^2)$ for the paw and per-vertex triangle counts $t_v$; and (3) achieving worst-case (rather than amortized) $O(\mathrm{poly}(\alpha))$ update times via a worst-case acyclic dynamic $O(\alpha)$-orientation with bounded intermediate out-degrees.
+
+\section*{Disclosure on AI Use}
+\emph{[Author to complete before submission in accordance with SIAM Publications Editorial Policy on Artificial Intelligence (Version 2.1, effective December 2026): disclose any use of generative AI tools for writing, editing, mathematical checking, or code development, or state explicitly if no AI tools were used, and include the required confirmation sentence: \lq\lq The authors assume responsibility for all content.\rq\rq]}
+
+\bibliographystyle{siamplain}
+\bibliography{references}
+
+\end{document}
