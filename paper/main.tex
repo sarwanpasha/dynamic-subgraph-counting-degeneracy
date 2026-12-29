@@ -1,12 +1,19 @@
-% SIAM Journal on Computing (SICOMP) manuscript using official siamart220329 macros.
-% For a line-numbered referee submission PDF, replace [onefignum,onetabnum] with [review,onefignum,onetabnum].
-\documentclass[onefignum,onetabnum]{siamart220329}
+% Algorithmica (Springer) manuscript using the Springer Nature LaTeX template (sn-jnl, December 2024).
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
 
-\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsthm}
 \usepackage{booktabs}
 \usepackage{algorithm}
+\usepackage{algorithmicx}
 \usepackage{algpseudocode}
 \usepackage{pgfplots}
+% Keep the standard table environment so that \resizebox works inside tables (sn-jnl wraps tables in threeparttable).
+\makeatletter
+\let\table\tableorg
+\let\endtable\endtableorg
+\makeatother
 \pgfplotsset{compat=1.18}
 \pgfplotsset{
   every axis/.append style={
@@ -19,12 +26,14 @@
   }
 }
 
-% Compatibility guard for cleveref + ntheorem under TeX Live 2025
-\makeatletter
-\def\cref@override@label@type#1\@nil#2{[#2][][]}
-\makeatother
-
-\newsiamremark{remark}{Remark}
+% Theorem-like environments, numbered by section with a shared counter (as in the source version).
+\theoremstyle{thmstyleone}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{thmstylethree}
+\newtheorem{remark}[theorem]{Remark}
 
 \setlength{\emergencystretch}{2em}
 
@@ -40,27 +49,25 @@
 \newcommand{\Mtab}{\mathsf{M}}
 \newcommand{\Ltab}{\mathsf{L}}
 
-\headers{Dynamic Subgraph Counting Parameterized by Degeneracy}{Sarwan Ali}
-
-\title{Dynamic Subgraph Counting Parameterized by Degeneracy}
-
-\author{Sarwan Ali\thanks{Department of Neurology, Columbia University, New York, NY (\email{sa4559@cumc.columbia.edu}).}}
+\raggedbottom
 
 \begin{document}
 
+
+\title[Dynamic Subgraph Counting Parameterized by Degeneracy]{Dynamic Subgraph Counting Parameterized by Degeneracy}
+
+\author*[1]{\fnm{Sarwan} \sur{Ali}}\email{sa4559@cumc.columbia.edu}
+
+\affil*[1]{\orgdiv{Department of Neurology}, \orgname{Columbia University}, \orgaddress{\city{New York}, \state{NY}, \country{USA}}}
+
+\abstract{Eppstein and Spiro, and later Eppstein, Goodrich, Strash, and Trott, maintain small subgraph counts of a dynamic graph in time polynomial in the $h$-index $h$ of the degree sequence, and ask whether $h$ can be replaced by the degeneracy $\alpha \le h$, which can be smaller by an unbounded factor. We answer this question for the triangle, the $2$-path, the claw, the $4$-path $P_4$, the paw, and the $4$-clique $K_4$ (non-induced), together with the three-vertex induced census and per-vertex triangle counts $t_v$. Given an advance bound $c$ on the arboricity, our randomized data structure uses $O(n + mc^2)$ space, answers global count queries in $O(1)$ worst-case time and $t_v$ queries in $O(c^2)$ expected time, and supports insertions in $O(c^2 \log n + \log^2 n)$ and deletions in $O(c^2)$ expected amortized time; the linear patterns need only $O(c \log n + \log^2 n)$ and $O(c)$. Without any promise, an adaptive variant achieves $O(\bar{\alpha}_{\max}^2 \log n + \log^2 n)$ insertion and $O(\bar{\alpha}_{\max}^2)$ deletion time, with $\bar{\alpha}_{\max} = \max(1, \alpha_{\max})$. We complement these results with conditional lower bounds: under the OMv conjecture, maintaining the triangle, $t_v$, $P_4$, paw, $K_4$, $C_4$, or diamond counts on graphs of degeneracy $\alpha = \Theta(n^\gamma)$ requires $\alpha^{1-o(1)}$ amortized update time, which is tight for triangles and $P_4$, and under the Combinatorial $4$-Clique Hypothesis, maintaining $K_4$ counts requires $\alpha^{2-o(1)}$, matching our bound. We also explain why $C_4$ and the diamond resist our approach, and we report reproducible experiments on real-world networks.}
+
+\keywords{dynamic graph algorithms, subgraph counting, degeneracy, arboricity, acyclic orientations, fine-grained complexity}
+
+\pacs[MSC Classification]{68W05, 68W40, 68P05, 68Q25, 05C85}
+
 \maketitle
 
-\begin{abstract}
-Eppstein and Spiro, and later Eppstein, Goodrich, Strash, and Trott, maintain small subgraph counts of a dynamic graph in time polynomial in the $h$-index $h$ of the degree sequence, and ask whether $h$ can be replaced by the degeneracy $\alpha \le h$, which can be smaller by an unbounded factor. We answer this question for the triangle, the $2$-path, the claw, the $4$-path $P_4$, the paw, and the $4$-clique $K_4$ (non-induced), together with the three-vertex induced census and per-vertex triangle counts $t_v$. Given an advance bound $c$ on the arboricity, our randomized data structure uses $O(n + mc^2)$ space, answers global count queries in $O(1)$ worst-case time and $t_v$ queries in $O(c^2)$ expected time, and supports insertions in $O(c^2 \log n + \log^2 n)$ and deletions in $O(c^2)$ expected amortized time; the linear patterns need only $O(c \log n + \log^2 n)$ and $O(c)$. Without any promise, an adaptive variant achieves $O(\bar{\alpha}_{\max}^2 \log n + \log^2 n)$ insertion and $O(\bar{\alpha}_{\max}^2)$ deletion time, with $\bar{\alpha}_{\max} = \max(1, \alpha_{\max})$. We complement these results with conditional lower bounds: under the OMv conjecture, maintaining the triangle, $t_v$, $P_4$, paw, $K_4$, $C_4$, or diamond counts on graphs of degeneracy $\alpha = \Theta(n^\gamma)$ requires $\alpha^{1-o(1)}$ amortized update time, which is tight for triangles and $P_4$, and under the Combinatorial $4$-Clique Hypothesis, maintaining $K_4$ counts requires $\alpha^{2-o(1)}$, matching our bound. We also explain why $C_4$ and the diamond resist our approach, and we report reproducible experiments on real-world networks.
-\end{abstract}
-
-\begin{keywords}
-dynamic graph algorithms, subgraph counting, degeneracy, arboricity, acyclic orientations, fine-grained complexity, OMv conjecture
-\end{keywords}
-
-\begin{MSCcodes}
-68W05, 68W40, 68P05, 68Q25, 05C85
-\end{MSCcodes}
 
 \section{Introduction}
 \label{sec:intro}
@@ -288,8 +295,10 @@ Fix the maintained total order $\prec$ with $\Delta^+ \le 6c + 1 = O(c)$ (and $O
 \end{align}
 Here $\Dtab$, $\Dd$, and $\Gthree$ are keyed by unordered vertex pairs, $\Dthree$ by unordered triples, and $\Ttab$ by single vertices. We also store two per-vertex triangle role counters,
 \[
-\Htab[v] = \bigl|\{\{a,b\} \in E : a,b \in \bw(v)\}\bigr|, \qquad
+\begin{gathered}
+\Htab[v] = \bigl|\{\{a,b\} \in E : a,b \in \bw(v)\}\bigr|, \\
 \Mtab[v] = \bigl|\{\{a,b\} \in E : a \in \bw(v),\, b \in \fw(v)\}\bigr|,
+\end{gathered}
 \]
 and define, without storing, the third role counter $\Ltab[v] = |\{\{a,b\} \in E : a,b \in \fw(v)\}|$. Because $\prec$ is a total order, every triangle through $v$ assigns $v$ to exactly one of the three roles (highest, middle, or lowest), so the per-vertex triangle count is
 \begin{equation}
@@ -862,7 +871,7 @@ Regarding practical constants, Theorem~\ref{thm:adaptive} guarantees $\hat{c} \l
 \caption{Reproducible end-to-end measurements of Algorithm~\ref{alg:adaptive} (all six patterns plus $t_v$, pure Python reference implementation, \texttt{seed=42}) on six SNAP graphs: build mean ($\mu$s/ins.), steady-state insert/delete mean ($\mu$s/op over $2{,}000$ updates), post-build $\hat{c}$ and max observed forward degree $\max|\fw|$, post-$75\%$-deletion $\hat{c}_{\mathrm{dn}}$, abort/scheduled rebuild counts, and exact $\#K_4$.}
 \label{tab:adaptive-snap}
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{2.2pt}
 \begin{tabular}{lrrrrrrrrrrr}
 \toprule
 Graph & $n$ & $m$ & $\alpha$ & $\hat{c}$ & $\max|\fw|$ & Build & Ins. & Del. & Abr/Sch & $\hat{c}_{\mathrm{dn}}$ & $\#K_4$ \\
@@ -884,10 +893,31 @@ We have shown that six connected non-induced subgraph counts---the triangle, the
 
 Three open problems remain: (1) settling whether $C_4$ and the diamond (and hence all induced four-vertex counts) admit $O(\mathrm{poly}(\alpha))$ dynamic maintenance, or proving a stronger conditional lower bound; (2) narrowing the exponent gap between $\alpha^{1-o(1)}$ and $\tilde{O}(\alpha^2)$ for the paw and per-vertex triangle counts $t_v$; and (3) achieving worst-case (rather than amortized) $O(\mathrm{poly}(\alpha))$ update times via a worst-case acyclic dynamic $O(\alpha)$-orientation with bounded intermediate out-degrees.
 
-\section*{Disclosure on AI Use}
-Generative AI tools were used for grammar and writing assistance in preparing this manuscript. The author reviewed and edited all assisted text. The authors assume responsibility for all content.
+\backmatter
 
-\bibliographystyle{siamplain}
+\section*{Statements and Declarations}
+
+\subsection*{Funding}
+The author did not receive support from any organization for the submitted work.
+
+\subsection*{Competing interests}
+The author has no competing interests to declare that are relevant to the content of this article.
+
+\subsection*{Ethics approval}
+Not applicable.
+
+\subsection*{Data availability}
+The experiments use publicly available networks from the Stanford Large Network Dataset Collection (SNAP)~\cite{leskovec2014snap}, available at \url{https://snap.stanford.edu/data}.
+
+\subsection*{Code availability}
+The source code, tests, and experiment scripts are publicly available at \url{https://github.com/sarwanpasha/dynamic-subgraph-counting-degeneracy}.
+
+\subsection*{Author contribution}
+The author is the sole contributor to this work.
+
+\subsection*{Use of generative AI}
+Generative AI tools were used for grammar and writing assistance in preparing this manuscript. The author reviewed and edited all assisted text and assumes responsibility for all content.
+
 \bibliography{references}
 
 \end{document}
